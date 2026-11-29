@@ -66,7 +66,7 @@ struct MacHistory: View {
     private var all: [Summary] { history.rows }
     private var query: String { search.query }
     private var rows: [Summary] {
-        let found = matches?.request == search ? matches?.rows ?? [] : []
+        let found = matches?.request.query == query ? matches?.rows ?? [] : []
         return (query.isEmpty ? all : found).filter {
             matchesKind($0) && matchesSource($0)
         }
@@ -79,15 +79,15 @@ struct MacHistory: View {
         let received = row.received ?? model.peers.contains { $0.name == row.source }
         return received ? .peer(row.source) : .thisMac
     }
-    private var selected: Summary? { rows.first { $0.id == selection } ?? rows.first }
-
     var body: some View {
+        let visible = rows
+        let selected = visible.first { $0.id == selection } ?? visible.first
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 toolbar
                 Divider()
                 if batch { batchBar }
-                historyList
+                historyList(visible, selected: selected)
                 Divider()
                 MacClipComposer(model: model)
             }
@@ -107,7 +107,7 @@ struct MacHistory: View {
             .frame(width: 318)
             .background(palette.surface)
         }
-        .onReceive(model.$rows) { _ in reload() }
+        .onReceive(model.$macHistoryRows) { reload($0) }
         .onDisappear { history = MacHistorySession() }
         .task(id: search) { [search] in await findMatches(for: search) }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
@@ -243,24 +243,25 @@ struct MacHistory: View {
         .toggleStyle(.checkbox)
     }
 
-    private var historyList: some View {
+    private func historyList(_ visible: [Summary], selected: Summary?) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 2) {
-                    if rows.isEmpty && (query.isEmpty || matches?.request == search) {
+                    if visible.isEmpty && (query.isEmpty || matches?.request.query == query) {
                         Text(query.isEmpty && kinds.isEmpty && !pinnedOnly && sources.isEmpty ? "No clipboard history" : "No matching items")
                             .font(.system(size: 13)).foregroundStyle(palette.secondary)
                             .frame(maxWidth: .infinity).padding(.vertical, 36)
                     }
-                    if !query.isEmpty && matches?.request != search {
+                    if !query.isEmpty && matches?.request.query != query {
                         ProgressView("Searching…").controlSize(.small).padding()
                     }
-                    ForEach(rows) { row in
-                        Button { activate(row) } label: { rowLabel(row) }
+                    ForEach(visible) { row in
+                        let isSelected = selected?.id == row.id
+                        Button { activate(row) } label: { rowLabel(row, selected: isSelected) }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("mac.history.row.\(row.id)")
                             .macFeedbackTarget("history.row.\(row.id)")
-                            .accessibilityAddTraits(selected?.id == row.id ? .isSelected : [])
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .contextMenu {
                                 Button("View details") { selection = row.id }
                                 Button("Copy") { model.macCopy(row, at: "history.row.\(row.id)") }
@@ -273,18 +274,17 @@ struct MacHistory: View {
             .scrollIndicators(.never)
             .focusable()
             .focused($focused, equals: .list)
-            .onKeyPress(.downArrow) { move(1) }
-            .onKeyPress(.upArrow) { move(-1) }
+            .onKeyPress(.downArrow) { move(1, in: visible, from: selected, proxy: proxy) }
+            .onKeyPress(.upArrow) { move(-1, in: visible, from: selected, proxy: proxy) }
             .onKeyPress(.return) {
                 guard let selected else { return .ignored }
                 activate(selected)
                 return .handled
             }
-            .onChange(of: selection) { _, id in if let id { proxy.scrollTo(id) } }
         }
     }
 
-    private func rowLabel(_ row: Summary) -> some View {
+    private func rowLabel(_ row: Summary, selected: Bool) -> some View {
         let masked = MacHistoryPrivacy.isMasked(row.name, sensitive: maskSensitive, codes: maskCodes, forDetail: false)
         return HStack(spacing: 10) {
             if batch {
@@ -308,10 +308,10 @@ struct MacHistory: View {
         .padding(.horizontal, 9)
         .frame(height: 56)
         .contentShape(Rectangle())
-        .background(selected?.id == row.id ? palette.selection : .clear, in: RoundedRectangle(cornerRadius: 12))
+        .background(selected ? palette.selection : .clear, in: RoundedRectangle(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(selected?.id == row.id ? palette.accent : .clear)
+                .strokeBorder(selected ? palette.accent : .clear)
                 .allowsHitTesting(false)
         }
     }
@@ -362,21 +362,19 @@ struct MacHistory: View {
         confirming = false
     }
 
-    private func move(_ amount: Int) -> KeyPress.Result {
-        let visible = rows
+    private func move(_ amount: Int, in visible: [Summary], from selected: Summary?, proxy: ScrollViewProxy) -> KeyPress.Result {
         guard let index = visible.firstIndex(where: { $0.id == selected?.id }) else { return .ignored }
-        selection = visible[min(max(index + amount, 0), visible.count - 1)].id
+        let id = visible[min(max(index + amount, 0), visible.count - 1)].id
+        selection = id
+        proxy.scrollTo(id)
         return .handled
     }
 
-    private func reload() {
-        do {
-            let latest = try model.library?.macHistory() ?? []
-            history.update(latest)
-            checked.formIntersection(Set(latest.map(\.id)))
-            sources.formIntersection(Set(latest.map(source(for:))))
-            search.revision += 1
-        } catch { model.showMacFeedback(error.localizedDescription, at: "history.search") }
+    private func reload(_ latest: [Summary]) {
+        history.update(latest)
+        checked.formIntersection(Set(latest.map(\.id)))
+        sources.formIntersection(Set(latest.map(source(for:))))
+        search.revision += 1
     }
 
     private func findMatches(for request: MacHistorySearch) async {

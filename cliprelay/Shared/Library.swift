@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-struct Summary: Identifiable, Sendable {
+struct Summary: Identifiable, Sendable, Equatable {
     let id: String
     let name: String
     let kind: String

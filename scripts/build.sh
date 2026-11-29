@@ -4,10 +4,11 @@ cd "$(dirname "$0")/../cliprelay"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/build.sh [--mac-only | --device <UDID>]
+Usage: scripts/build.sh [--mac-only | --simulator | --device <UDID>]
        scripts/build.sh --app-store <ios|macos>
 
-The default builds and installs ClipRelay on this Mac and the QA simulator.
+The default builds ClipRelay and replaces /Applications/ClipRelay.app.
+--simulator also builds and installs ClipRelay on the QA simulator.
 --app-store creates a Release archive and exports a local IPA or PKG.
 EOF
 }
@@ -28,7 +29,7 @@ case "${1:-}" in
       *) usage >&2; exit 2 ;;
     esac
     ;;
-  ''|--mac-only|--device|--mac-view-qa|--keyboard-setup-qa|--history-ui-qa|--safari-link-qa)
+  ''|--mac-only|--simulator|--device|--mac-view-qa|--keyboard-setup-qa|--history-ui-qa|--safari-link-qa)
     exec ./build.sh "$@"
     ;;
   *)

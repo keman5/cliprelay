@@ -81,6 +81,10 @@ struct Home: View {
         .onChange(of: theme) { _, value in ClipRelayPreferences.theme = value }
         .onChange(of: phase) { _, value in if value == .background { lockGeneration += 1; unlocked = false; model.notice = "" } }
         .onChange(of: locked) { _, _ in unlocked = false }
+        .onChange(of: tab) { _, _ in model.notice = "" }
+        .onChange(of: model.notice) { _, message in
+            if !message.isEmpty { AccessibilityNotification.Announcement(message).post() }
+        }
         // The system paste permission alert may make this scene temporarily inactive.
         .task(id: phase != .background && (!locked || unlocked)) {
             guard phase != .background, !locked || unlocked else { return }
@@ -116,6 +120,7 @@ struct Home: View {
                     if !model.peers.isEmpty { PhoneConnection(model: model) }
                     PairingSettings(model: model)
                     if model.peers.isEmpty { PhoneConnection(model: model) }
+                    PhoneInlineNotice(message: $model.notice)
                 }
                 .navigationTitle("Devices")
                 .task { model.startNetworking() }
@@ -140,22 +145,13 @@ struct Home: View {
                 }.navigationTitle("Settings")
             }.tabItem { Label("Settings", systemImage: "gearshape") }.tag(2)
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if !model.notice.isEmpty {
-                HStack {
-                    Text(model.notice).font(.footnote).lineLimit(3)
-                    Spacer()
-                    Button { model.notice = "" } label: {
-                        Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44)
-                    }.accessibilityLabel("Close")
-                }.padding(.leading).padding(.trailing, 4).background(.thinMaterial)
-                    .accessibilityIdentifier("phone.notice")
-            }
-        }
     }
     private func settingsLink<Content: View>(_ title: LocalizedStringKey, _ symbol: String, @ViewBuilder content: () -> Content) -> some View {
         NavigationLink {
-            Form { content() }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            Form {
+                content()
+                PhoneInlineNotice(message: $model.notice)
+            }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         } label: {
             Label { Text(title) } icon: { Image(systemName: symbol).foregroundStyle(.indigo) }
         }
@@ -232,5 +228,23 @@ struct Home: View {
             }
     }
 
+}
+
+struct PhoneInlineNotice: View {
+    @Binding var message: String
+
+    var body: some View {
+        if !message.isEmpty {
+            HStack {
+                Text(verbatim: message)
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("phone.inlineNotice")
+                Spacer(minLength: 4)
+                Button { message = "" } label: {
+                    Image(systemName: "xmark.circle").frame(minWidth: 44, minHeight: 44)
+                }.buttonStyle(.borderless).accessibilityLabel("Close")
+            }
+        }
+    }
 }
 #endif

@@ -430,8 +430,8 @@ final class Keyboard: UIInputViewController {
         gear.showsMenuAsPrimaryAction = true
         let pasteStyle = UIPasteControl.Configuration()
         pasteStyle.displayMode = .iconOnly
-        pasteStyle.baseBackgroundColor = cap
-        pasteStyle.baseForegroundColor = ink
+        pasteStyle.baseBackgroundColor = .systemIndigo
+        pasteStyle.baseForegroundColor = .white
         let paste = UIPasteControl(configuration: pasteStyle)
         paste.target = library == nil ? nil : self
         paste.accessibilityIdentifier = "keyboard.paste"
@@ -714,7 +714,9 @@ final class Keyboard: UIInputViewController {
                 ClipRelayPreferences.defaults.set(board.changeCount, forKey: "phone.captureVersion")
             }
             if r.fromHub { try paste(library.clip(r.id)) } else { try library.useClip(r.id, paste) }
-            hint = localize("Copied")
+            hint = ""
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            AccessibilityNotification.Announcement(localize("Copied")).post()
         } catch { hint = error.localizedDescription }
         render()
     }

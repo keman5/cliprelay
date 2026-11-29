@@ -35,7 +35,9 @@ import Network
     var transfer:Exchange?
     var library:Library? {transfer?.library}
     #if os(macOS)
-    @Published private(set) var menuRows: [Summary] = []
+    @Published private(set) var macHistoryRows: [Summary] = []
+    private weak var macHistoryLibrary: Library?
+    private var macHistoryVersion: (Int64, Int64) = (-1, -1)
     @Published private(set) var macFeedback: MacActionFeedback?
     @Published var macClipboardReport = ""
     @Published private(set) var macPauseUntil: Date?
@@ -156,11 +158,20 @@ import Network
             let count = try library.recordCount(kind: filter, search: search)
             let lastPage = max(0, count - 1) / 30
             if page > lastPage { page = lastPage }
-            rows = try library.page(kind: filter, search: search, offset: page * 30, pinnedFirst: true)
-            hasNextPage = page < lastPage
-            peers = try library.peers()
+            let pageRows = try library.page(kind: filter, search: search, offset: page * 30, pinnedFirst: true)
+            if rows != pageRows { rows = pageRows }
+            if hasNextPage != (page < lastPage) { hasNextPage = page < lastPage }
+            let paired = try library.peers()
+            if peers != paired { peers = paired }
             #if os(macOS)
-            menuRows = Array(try library.page(pinnedFirst: true).prefix(10))
+            let version = try library.changeVersion()
+            if macHistoryLibrary !== library || macHistoryVersion != version {
+                let history = try library.macHistory()
+                macHistoryLibrary = library
+                macHistoryVersion = version
+                if macHistoryRows != history { macHistoryRows = history }
+                else { objectWillChange.send() }
+            }
             #else
             let version = try library.changeVersion()
             if version != phoneVersion { phoneVersion = version; phoneRevision += 1 }
@@ -311,10 +322,16 @@ import Network
         guard notice.isEmpty else { return false }
         guard showConfirmation else { return true }
         #if os(iOS)
-        notice = ClipRelayPreferences.localized("Copied")
+        phoneCopyFeedback()
         #endif
         return true
     }
+    #if os(iOS)
+    func phoneCopyFeedback() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        AccessibilityNotification.Announcement(ClipRelayPreferences.localized("Copied")).post()
+    }
+    #endif
     #if os(macOS)
     func recordTransfer(_ route: String) {
         guard route != lastTransferRoute else { return }

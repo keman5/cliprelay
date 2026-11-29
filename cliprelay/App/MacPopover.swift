@@ -67,8 +67,8 @@ struct MenuContent: View {
         .focusEffectDisabled(!keyboardNavigation)
         .background(MacWorkspaceFocus(keyboardNavigation: $keyboardNavigation))
         .macFeedbackOverlay(pairing ? nil : model.macFeedback)
-        .onReceive(model.$rows) { _ in
-            session.update((try? model.library?.macHistory()) ?? model.menuRows)
+        .onReceive(model.$macHistoryRows) {
+            session.update($0)
             search.revision += 1
         }
         .onExitCommand {
@@ -138,7 +138,7 @@ struct MenuContent: View {
             Rectangle().fill(palette.divider).frame(height: 1)
 
             ScrollView {
-                if rows.isEmpty && (search.query.isEmpty || matches?.request == search) {
+                if rows.isEmpty && (search.query.isEmpty || matches?.request.query == search.query) {
                     Text(search.query.isEmpty && !pinnedOnly && kind == nil ? "No clipboard history" : "No matching items")
                         .font(.system(size: 13))
                         .foregroundStyle(palette.secondary)
@@ -146,23 +146,25 @@ struct MenuContent: View {
                         .padding(.vertical, 28)
                         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.line, style: StrokeStyle(dash: [4, 4])) }
                         .padding(14)
-                } else if !search.query.isEmpty && matches?.request != search {
+                } else if !search.query.isEmpty && matches?.request.query != search.query {
                     ProgressView("Searching…").controlSize(.small).padding()
                 } else {
                     LazyVStack(spacing: 0) {
                         ForEach(rows) { row in
-                            Button { copyAndClose(row) } label: { label(for: row) }
-                                .buttonStyle(MacMenuRowStyle())
-                                .accessibilityIdentifier("mac.menu.copy.\(row.id)")
-                                .macFeedbackTarget("menu.row.\(row.id)")
-                                .contextMenu {
-                                    Button("Copy") { copyAndClose(row) }
-                                    Button("Details") { selectedID = row.id }
-                                    if !model.peers.isEmpty {
-                                        MacSendClip(model: model, id: row.id, feedbackTarget: "menu.row.\(row.id)")
+                            VStack(spacing: 0) {
+                                Button { copyAndClose(row) } label: { label(for: row) }
+                                    .buttonStyle(MacMenuRowStyle())
+                                    .accessibilityIdentifier("mac.menu.copy.\(row.id)")
+                                    .macFeedbackTarget("menu.row.\(row.id)")
+                                    .contextMenu {
+                                        Button("Copy") { copyAndClose(row) }
+                                        Button("Details") { selectedID = row.id }
+                                        if !model.peers.isEmpty {
+                                            MacSendClip(model: model, id: row.id, feedbackTarget: "menu.row.\(row.id)")
+                                        }
                                     }
-                                }
-                            Rectangle().fill(palette.divider).frame(height: 1)
+                                Rectangle().fill(palette.divider).frame(height: 1)
+                            }
                         }
                     }
                 }
@@ -224,7 +226,7 @@ struct MenuContent: View {
     }
 
     private var records: [Summary] {
-        let found = matches?.request == search ? matches?.rows ?? [] : []
+        let found = matches?.request.query == search.query ? matches?.rows ?? [] : []
         let rows = search.query.isEmpty ? session.rows : found
         return rows
             .filter { (!pinnedOnly || $0.pinned) && (kind == nil || $0.macKind == kind) }

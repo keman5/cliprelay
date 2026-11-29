@@ -49,7 +49,10 @@ struct PhonePeerInfo: View {
     @State private var testError: String?
     var body: some View {
         LabeledContent("Fingerprint") { Text(peer.fingerprint).font(.caption.monospaced()).textSelection(.enabled) }
-        Button("复制指纹") { model.operation { try systemCopy(.text(peer.fingerprint)) } }
+        Button("复制指纹") {
+            model.operation { try systemCopy(.text(peer.fingerprint)) }
+            if model.notice.isEmpty { model.phoneCopyFeedback() }
+        }
         if local, let port = model.transfer?.listeningPort { LabeledContent("TCP 端口", value: String(port)) }
         if let date = try? model.library?.pairingDate(peer) { LabeledContent("Paired", value: date.formatted()) }
         TextField("备注", text: $note).onAppear { note = UserDefaults.standard.string(forKey: "device.note." + peer.id) ?? "" }

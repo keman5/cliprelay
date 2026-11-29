@@ -351,6 +351,7 @@ struct PairingSettings: View {
                         if direct.contains(peer) {
                             Button("Remove device", role: .destructive) { pendingRemoval = peer }
                         }
+                        PhoneInlineNotice(message: $model.notice)
                     }.navigationTitle(peer.name).navigationBarTitleDisplayMode(.inline)
                 } label: {
                     Label {
@@ -604,7 +605,7 @@ struct PairingSettings: View {
             model.macCopy(at: target) { try systemCopy(.text(value)) }
             #else
             model.operation { try systemCopy(.text(value)) }
-            if model.notice.isEmpty { model.notice = ClipRelayPreferences.localized("Copied") }
+            if model.notice.isEmpty { model.phoneCopyFeedback() }
             #endif
         }
         #if os(macOS)

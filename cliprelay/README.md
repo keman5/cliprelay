@@ -48,7 +48,7 @@ cliprelay/build.sh --mac-view-qa
 cliprelay/build.sh --history-ui-qa
 ```
 
-构建脚本更新版本，验证签名，安装到本机「应用程序」和专用模拟器 `ClipRelay-QA`。可用 `CLIPRELAY_SIM` 指定已有的模拟器。传输测试使用临时密钥、专用数据库和合成内容。自动测试会输出本次直连使用 Bonjour 还是模拟器回环。
+构建脚本默认更新构建号、验证签名并替换本机 `/Applications/ClipRelay.app`。需要同时安装到专用模拟器 `ClipRelay-QA` 时，运行 `scripts/build.sh --simulator`。可用 `CLIPRELAY_SIM` 指定已有的模拟器。传输测试使用临时密钥、专用数据库和合成内容。自动测试会输出本次直连使用 Bonjour 还是模拟器回环。
 
 复验包括双向文本、断开直连后的真实 R2 双向 10 MB 收发、凭据隔离、重复提交、错误口令、损坏数据、跨平台恢复、分页刷新和三个独立身份的一跳接力。Mac 视图用隐藏宿主检查，iOS 系统键盘需在模拟器内另外验收。
 

@@ -16,19 +16,21 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Settings"].exists)
     }
 
-    @MainActor func testPendingNoticeKeepsBottomNavigationUsable() {
+    @MainActor func testInlineNoticeKeepsNavigationUsable() {
         let app = XCUIApplication()
         app.launchArguments = ["--history-ui-qa", "--pending-notice", "-AppleLanguages", "(en)", "-setupGuide.dismissed", "YES", "-ui.language", "en"]
         app.launch()
         let pending = app.staticTexts["Pending · Studio Mac"]
         let tabs = app.tabBars
         XCTAssertTrue(pending.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["phone.inlineNotice"].exists)
+        XCTAssertGreaterThan(pending.frame.minY, app.navigationBars["History"].frame.maxY)
         XCTAssertLessThan(pending.frame.maxY, tabs.firstMatch.frame.minY)
         tabs.buttons["Devices"].tap()
         XCTAssertTrue(app.navigationBars["Devices"].exists)
         tabs.buttons["Settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].exists)
-        XCTAssertTrue(pending.exists)
+        XCTAssertFalse(pending.exists)
     }
 
     @MainActor func testKeyboardCapturesCopiedURL() {
@@ -293,8 +295,10 @@ final class HistoryUITests: XCTestCase {
         XCTAssertLessThan(app.staticTexts["Original entry"].frame.minY, app.staticTexts["Recent entry"].frame.minY)
 
         let copyID = id.replacingOccurrences(of: "history.actions.", with: "history.copy.")
+        let copyFrame = app.buttons[copyID].frame
         app.buttons[copyID].tap()
-        XCTAssertTrue(app.staticTexts["Copied"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["Copied"].exists)
+        XCTAssertEqual(app.buttons[copyID].frame, copyFrame)
 
         app.buttons[id].tap()
         app.buttons["Preview"].tap()

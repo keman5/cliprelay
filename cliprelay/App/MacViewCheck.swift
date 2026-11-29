@@ -31,6 +31,7 @@ enum MacViewCheck {
         try checkCopyConfirmation(model)
         try checkItemActions(in: root.appendingPathComponent("actions"))
         try checkCopyOrder(in: root.appendingPathComponent("copy-order"))
+        try checkHistoryScroll(in: root.appendingPathComponent("scroll"))
         try checkLongHistorySearch(in: root.appendingPathComponent("long-search"))
         try checkExclusions()
         let shortcuts = MacMenuController()
@@ -529,6 +530,75 @@ enum MacViewCheck {
         try library.setExpiry(second.id.uuidString, after: 300, now: Date.now.addingTimeInterval(-600))
         guard try library.macHistory().isEmpty else { throw RelayFailure.invalid }
         print("PASS full-text search, bulk pin, burn after successful copy, and local expiry")
+    }
+
+    @MainActor private static func checkHistoryScroll(in root: URL) throws {
+        let model = Model()
+        let library = try Library(root)
+        model.transfer = Exchange(library, try Identity(secret: Data(repeating: 18, count: 32), name: "Scroll QA"))
+        let clips = (0..<300).map { Clip.text("Scroll history fixture \($0)") }
+        try library.saveCopies(clips, source: "Scroll QA")
+        model.reload()
+        let size = NSSize(width: 670, height: 510)
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: MacHistory(model: model))
+        window.contentView = host
+        func settle() {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.06))
+            host.layoutSubtreeIfNeeded()
+        }
+        func historyScroll(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.convert(scroll.bounds, to: host).minX < 30 { return scroll }
+            return view.subviews.lazy.compactMap { historyScroll(in: $0) }.first
+        }
+        settle()
+        guard let scroll = historyScroll(in: host), let document = scroll.documentView else { throw RelayFailure.invalid }
+        for index in [35, 275, 70, 295] {
+            let maximum = document.frame.height - scroll.contentView.bounds.height
+            scroll.contentView.scroll(to: CGPoint(x: 0, y: min(CGFloat(index * 58), maximum)))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            settle()
+            let offset = scroll.contentView.bounds.minY
+            model.reload()
+            settle()
+            guard offset > 1_740, scroll.contentView.bounds.minY == offset else {
+                print("FAIL history moved on refresh at row \(index): \(offset) → \(scroll.contentView.bounds.minY)")
+                throw RelayFailure.invalid
+            }
+        }
+        let offset = scroll.contentView.bounds.minY
+        try library.save(.text("New item during scroll"), source: "Scroll QA")
+        model.reload()
+        settle()
+        guard abs(scroll.contentView.bounds.minY - offset) <= 60 else {
+            print("FAIL incoming item moved history away from its visible rows")
+            throw RelayFailure.invalid
+        }
+        func scrollBy(_ delta: CGFloat) {
+            let clip = scroll.contentView
+            let destination = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: delta))
+            clip.scroll(to: destination.origin)
+            scroll.reflectScrolledClipView(clip)
+        }
+        for _ in 0..<3 {
+            for _ in 0..<10 { scrollBy(-2_000) }
+            settle()
+            guard abs(scroll.contentView.bounds.minY) < 1 else {
+                print("FAIL fast upward scroll stopped short of the top: \(scroll.contentView.bounds.minY)")
+                throw RelayFailure.invalid
+            }
+            scrollBy(180)
+            settle()
+            guard scroll.contentView.bounds.minY > 0 else {
+                print("FAIL history stayed stuck at the top after reversing direction")
+                throw RelayFailure.invalid
+            }
+        }
+        print("PASS Mac history crossed 30 rows and reached the bottom through refreshes and an incoming item")
+        print("PASS fast upward scroll reaches the top and reverses immediately")
     }
 
     private static func checkCopyOrder(in root: URL) throws {

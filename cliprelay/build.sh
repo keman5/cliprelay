@@ -2,9 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 device=
-mac_only=false
+mode=${1:-}
 case "${1:-}" in
-  --mac-only) mac_only=true ;;
   --device)
     if [[ $# != 2 || -z "$2" || "$2" == -* ]]; then
       echo "Usage: $0 --device <iPhone UDID>" >&2
@@ -28,7 +27,7 @@ xcodegen generate
 if [[ "${1:-}" == --prepare ]]; then exit 0; fi
 
 build_root="${CLIPRELAY_BUILD_ROOT:-$HOME/Library/Caches/ClipRelayBuild}"
-if [[ "$mac_only" == false && -z "$device" && "${1:-}" != --mac-view-qa ]]; then
+if [[ "$mode" == --simulator || "$mode" == --history-ui-qa || "$mode" == --safari-link-qa ]]; then
   sim="${CLIPRELAY_SIM:-$(xcrun simctl list devices available -j | node -e 'let s="";process.stdin.on("data",v=>s+=v).on("end",()=>console.log(Object.values(JSON.parse(s).devices).flat().find(d=>d.name==="ClipRelay-QA")?.udid||""))')}"
   if [[ -z "$sim" ]]; then
     runtime=$(xcrun simctl list runtimes -j | node -e '
@@ -99,7 +98,7 @@ codesign --verify --deep --strict "$app"
 if [[ "${1:-}" == --mac-view-qa ]]; then
   exec "$app/Contents/MacOS/ClipRelay" --view-qa
 fi
-if [[ "$mac_only" == false && -z "$device" ]]; then
+if [[ "$mode" == --simulator ]]; then
   build_target ios ClipRelayPhone "id=$sim"
 fi
 target=/Applications/ClipRelay.app
@@ -111,13 +110,12 @@ if [[ -d "$target" ]]; then mv "$target" "$stage/previous.app"; fi
 if ! mv "$stage/ClipRelay.app" "$target"; then [[ ! -d "$stage/previous.app" ]] || mv "$stage/previous.app" "$target"; exit 1; fi
 if [[ -d .artifacts ]]; then rm -rf .artifacts; fi
 echo "Installed ClipRelay $build_number on Mac"
-if [[ "$mac_only" == true ]]; then exit 0; fi
 if [[ -n "$device" ]]; then
   build_target ios ClipRelayPhone "id=$device" -allowProvisioningUpdates
   phone_app="$build_root/ios/Build/Products/Debug-iphoneos/ClipRelay.app"
   codesign --verify --deep --strict "$phone_app"
   xcrun devicectl device install app --device "$device" "$phone_app"
-else
+elif [[ "$mode" == --simulator ]]; then
   xcrun simctl bootstatus "$sim" -b
   xcrun simctl install "$sim" "$build_root/ios/Build/Products/Debug-iphonesimulator/ClipRelay.app"
   echo "Installed ClipRelay $build_number on simulator $sim"

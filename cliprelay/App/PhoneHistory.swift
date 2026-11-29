@@ -52,7 +52,11 @@ struct PhoneHistory: View {
                             Button {
                                 Task { await model.capturePhoneClipboard(manually: true) }
                             } label: {
-                                Label("Paste", systemImage: "clipboard")
+                                Label {
+                                    Text("Paste")
+                                } icon: {
+                                    Image(systemName: "clipboard").foregroundStyle(.white)
+                                }
                             }.buttonStyle(.borderedProminent).controlSize(.small).buttonBorderShape(.capsule)
                             Spacer()
                             Button { importing = true } label: { Label("Import file", systemImage: "folder") }.buttonStyle(.borderless)
@@ -67,6 +71,7 @@ struct PhoneHistory: View {
                 }
             }
             Section {
+                PhoneInlineNotice(message: $model.notice)
                 if searching {
                     ProgressView("Searching…")
                 } else if visible.isEmpty {
@@ -344,6 +349,7 @@ private struct PhoneDetail: View {
                     }
                     Section {
                         Button("Copy") { if model.copy(row), row.burn { dismiss() } }.accessibilityIdentifier("history.detail.copy")
+                        PhoneInlineNotice(message: $model.notice)
                         Button("Export file") {
                             Task {
                                 do {
@@ -395,7 +401,6 @@ private struct PhoneDetail: View {
             }
             .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
-            .safeAreaInset(edge: .bottom) { if !model.notice.isEmpty { Text(model.notice).font(.footnote).padding(5) } }
         }
         .task(id: model.phoneRevision) {
             do {
