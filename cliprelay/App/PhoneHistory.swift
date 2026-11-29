@@ -20,6 +20,7 @@ struct PhoneHistory: View {
     @State private var detail: Summary?
     @State private var shareURL: URL?
     @State private var filters = false
+    @State private var sendError: (id: String, message: String)?
     @AppStorage("phone.maskSensitive", store: ClipRelayPreferences.defaults) private var sensitive = true
     @AppStorage("phone.maskCodes", store: ClipRelayPreferences.defaults) private var codes = false
     @AppStorage("phone.foregroundCapture", store: ClipRelayPreferences.defaults) private var capture = false
@@ -173,6 +174,8 @@ struct PhoneHistory: View {
 
     private func record(_ row: Summary) -> some View {
         let masked = MacHistoryPrivacy.isMasked(row.name, sensitive: sensitive, codes: codes, forDetail: false)
+        let deliveries = model.deliveryStates(for: row.id).values
+        let state: DeliveryState? = deliveries.contains(.pending) ? .pending : deliveries.contains(.relayed) ? .relayed : deliveries.first
         return HStack(spacing: 0) {
             Button {
                 if selecting {
@@ -190,6 +193,12 @@ struct PhoneHistory: View {
                             Text(device(row).isEmpty ? ClipRelayPreferences.localized("This iPhone") : row.source)
                             if let date = row.macDisplayDate { Text("·"); Text(date, style: .relative) }
                         }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        if let sendError, sendError.id == row.id {
+                            Text(sendError.message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        } else if let state {
+                            Text(state.phoneTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                .accessibilityIdentifier("history.delivery.\(row.id)")
+                        }
                     }
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
@@ -200,7 +209,9 @@ struct PhoneHistory: View {
                 Button { model.copy(row) } label: { Image(systemName: "doc.on.doc").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
                     .accessibilityLabel("Copy").accessibilityIdentifier("history.copy.\(row.id)")
                 Menu {
-                    PhoneSend(model: model, row: row)
+                    PhoneSend(model: model, row: row) { message in
+                        sendError = message.map { (row.id, $0) }
+                    }
                 } label: { Image(systemName: "paperplane").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
                     .disabled(model.peers.isEmpty || row.fromHub || ClipRelayPreferences.paused)
                     .accessibilityLabel("Send to devices").accessibilityIdentifier("history.send.\(row.id)")
@@ -258,12 +269,24 @@ private struct PhoneTile: View {
 private struct PhoneSend: View {
     @ObservedObject var model: Model
     let row: Summary
+    let onResult: (String?) -> Void
     var body: some View {
         ForEach(model.peers) { peer in
-            Button(peer.name) { Task { await model.sendStoredClip(row.id, to: peer) } }
+            Button(peer.name) { send(to: peer) }
         }
         if model.peers.count > 1 {
-            Button("Send to all paired devices") { Task { await model.sendStoredClip(row.id, to: nil) } }
+            Button("Send to all paired devices") { send(to: nil) }
+        }
+    }
+
+    private func send(to peer: Peer?) {
+        onResult(nil)
+        Task {
+            var feedback: String?
+            await model.sendStoredClip(row.id, to: peer) { feedback = $0 }
+            let recipients = peer.map { [$0] } ?? model.peers
+            let states = model.deliveryStates(for: row.id)
+            if recipients.isEmpty || recipients.contains(where: { states[$0.id] == nil }) { onResult(feedback) }
         }
     }
 }
@@ -293,6 +316,7 @@ private struct PhoneDetail: View {
     @State private var file: URL?
     @State private var previewImage: CGImage?
     @State private var confirmDeletion = false
+    @State private var sendError: String?
     @Environment(\.dismiss) private var dismiss
     @AppStorage("phone.maskCodes", store: ClipRelayPreferences.defaults) private var codes = false
     var body: some View {
@@ -340,7 +364,9 @@ private struct PhoneDetail: View {
                     }
                     if !row.fromHub && !model.peers.isEmpty {
                         Section("Send to devices") {
-                            Menu("Send to devices") { PhoneSend(model: model, row: row) }.disabled(ClipRelayPreferences.paused)
+                            Menu("Send to devices") { PhoneSend(model: model, row: row) { sendError = $0 } }
+                                .disabled(ClipRelayPreferences.paused)
+                            if let sendError { Text(sendError).font(.footnote).foregroundStyle(.secondary) }
                             let states = model.deliveryStates(for: row.id)
                             ForEach(model.peers) { peer in
                                 let state = states[peer.id]

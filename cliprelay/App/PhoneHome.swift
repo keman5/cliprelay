@@ -91,6 +91,7 @@ struct Home: View {
         }
         .task(id: phase) {
             guard phase == .active else { return }
+            model.refreshPhoneDiscovery()
             while !Task.isCancelled {
                 model.reload()
                 if retry && !model.peers.isEmpty && !ClipRelayPreferences.paused { await model.syncConfigured(quietly: true) }
@@ -139,13 +140,16 @@ struct Home: View {
                 }.navigationTitle("Settings")
             }.tabItem { Label("Settings", systemImage: "gearshape") }.tag(2)
         }
-        .safeAreaInset(edge: .bottom) {
+        .safeAreaInset(edge: .top, spacing: 0) {
             if !model.notice.isEmpty {
                 HStack {
-                    Text(model.notice).font(.footnote)
+                    Text(model.notice).font(.footnote).lineLimit(3)
                     Spacer()
-                    Button { model.notice = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Close")
-                }.padding(.horizontal).padding(.vertical, 6).background(.thinMaterial)
+                    Button { model.notice = "" } label: {
+                        Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44)
+                    }.accessibilityLabel("Close")
+                }.padding(.leading).padding(.trailing, 4).background(.thinMaterial)
+                    .accessibilityIdentifier("phone.notice")
             }
         }
     }

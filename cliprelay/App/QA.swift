@@ -164,8 +164,51 @@ enum QA {
                 return try lib.clip(row.id).text == opposite
             }
             if ProcessInfo.processInfo.environment["CLIPRELAY_QA_DUPLEX_ONLY"] == "1" {
+                stage = "repeat send refreshes existing history"
+                if sender {
+                    let clip = Clip.text("Repeated clipboard text")
+                    try ex.queue(clip, to: [peer])
+                    guard try await ex.flush(to: peer, cloud: nil, only: clip.id.uuidString) == ["LAN"] else {
+                        throw RelayFailure.invalid
+                    }
+                    try ex.queue(.text("Newer intervening text"), to: [peer])
+                    guard try await ex.flush(to: peer, cloud: nil) == ["LAN"] else { throw RelayFailure.invalid }
+                    try ex.queue(clip, to: [peer])
+                    let event = try lib.deliveryEvent(clip.id.uuidString, to: peer)
+                    guard event != clip.id.uuidString, try lib.deliveryStates(clip.id.uuidString)[peer.id] == .pending,
+                          try await ex.flush(to: peer, cloud: nil, only: clip.id.uuidString) == ["LAN"],
+                          try lib.deliveryStates(clip.id.uuidString)[peer.id] == .received else { throw RelayFailure.invalid }
+                } else {
+                    try await wait {
+                        let rows = try lib.macHistory()
+                        guard let newest = rows.first, newest.name == "Repeated clipboard text", let date = newest.date,
+                              let intervening = rows.first(where: { $0.name == "Newer intervening text" })?.date else { return false }
+                        return date >= intervening && rows.count(where: { $0.name == "Repeated clipboard text" }) == 1
+                    }
+                }
+                stage = "queued LAN catch-up before browser discovery"
+                let queued = "Queued while the iPhone was offline"
+                if sender {
+                    let clip = Clip.text(queued)
+                    try ex.queue(clip)
+                    try await wait { try lib.deliveryStates(clip.id.uuidString)[peer.id] == .received }
+                } else {
+                    let client = Exchange(lib, me)
+                    guard client.discovered().isEmpty else { throw RelayFailure.invalid }
+                    try await wait {
+                        try lib.page().contains { $0.name == opposite }
+                    }
+                    let deadline = ContinuousClock.now + .seconds(6)
+                    repeat {
+                        if try await client.pullLAN(from: peer) > 0 { break }
+                        try await Task.sleep(for: .milliseconds(250))
+                    } while ContinuousClock.now < deadline
+                    guard try lib.page().contains(where: { $0.name == queued && $0.source == peer.name }) else {
+                        throw RelayFailure.invalid
+                    }
+                }
                 try testIntegrity(from: me, to: peer)
-                try write("result", "PASS direct duplex, integrity, pagination and archive")
+                try write("result", "PASS direct duplex, repeat send updates history and receipt, queued LAN catch-up, integrity and archive")
                 return
             }
             stage = "cloud configuration"

@@ -4,6 +4,7 @@ import SwiftUI
 struct PhoneConnection: View {
     @ObservedObject var model: Model
     @AppStorage("clipboard.pauseUntil", store: ClipRelayPreferences.defaults) private var pauseUntil: Double = 0
+    @State private var syncResult: String?
     var body: some View {
         Section("Sync") {
             TimelineView(.periodic(from: .now, by: 2)) { context in
@@ -21,7 +22,10 @@ struct PhoneConnection: View {
                     }
                     Divider()
                     HStack {
-                        Button("Sync now") { Task { await model.syncConfigured() } }
+                        Button("Sync now") {
+                            syncResult = nil
+                            Task { await model.syncConfigured(feedback: { syncResult = $0 }) }
+                        }
                             .disabled(model.busy || model.peers.isEmpty || paused)
                         Spacer()
                         Button(paused ? "Resume clipboard capture and sync" : "Pause for 15 minutes") {
@@ -29,6 +33,7 @@ struct PhoneConnection: View {
                             pauseUntil = paused ? 0 : Date.now.addingTimeInterval(900).timeIntervalSince1970
                         }
                     }.buttonStyle(.borderless)
+                    if let syncResult { Text(syncResult).font(.footnote).foregroundStyle(.secondary) }
                 }.padding(.vertical, 4)
             }
         }
@@ -41,6 +46,7 @@ struct PhonePeerInfo: View {
     var local = false
     @State private var note = ""
     @State private var testID: String?
+    @State private var testError: String?
     var body: some View {
         LabeledContent("Fingerprint") { Text(peer.fingerprint).font(.caption.monospaced()).textSelection(.enabled) }
         Button("复制指纹") { model.operation { try systemCopy(.text(peer.fingerprint)) } }
@@ -53,12 +59,17 @@ struct PhonePeerInfo: View {
                 Task {
                     let clip = Clip.text("随贴同步测试")
                     testID = clip.id.uuidString
-                    await model.syncConfigured(clip, to: peer)
+                    testError = nil
+                    var feedback: String?
+                    await model.syncConfigured(clip, to: peer, feedback: { feedback = $0 })
+                    if model.deliveryStates(for: clip.id.uuidString)[peer.id] == nil { testError = feedback }
                 }
             } label: { Label("发送测试文字", systemImage: "paperplane") }
             .disabled(model.busy || ClipRelayPreferences.paused)
             if let testID, let state = model.deliveryStates(for: testID)[peer.id] {
                 Text(state.phoneTitle).font(.footnote)
+            } else if let testError {
+                Text(testError).font(.footnote).foregroundStyle(.secondary)
             }
         }
     }

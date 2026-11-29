@@ -75,6 +75,14 @@ final class Library {
         try run("CREATE TABLE IF NOT EXISTS delivery_receipts(id TEXT, peer TEXT, state TEXT NOT NULL, PRIMARY KEY(id,peer))")
         try run("CREATE TABLE IF NOT EXISTS relay_delivery_digests(id TEXT, peer TEXT, digest TEXT NOT NULL, PRIMARY KEY(id,peer))")
         try run("CREATE TABLE IF NOT EXISTS receipt_outbox(id TEXT PRIMARY KEY, peer TEXT, digest TEXT, wire BLOB NOT NULL, UNIQUE(peer,digest))")
+        try run("CREATE TABLE IF NOT EXISTS resend_events(clip TEXT, peer TEXT, event TEXT UNIQUE NOT NULL, PRIMARY KEY(clip,peer))")
+        try run("""
+            CREATE TRIGGER IF NOT EXISTS clear_resend_events AFTER DELETE ON clips BEGIN
+                DELETE FROM pending WHERE id IN (SELECT event FROM resend_events WHERE clip=OLD.id);
+                DELETE FROM delivery_receipts WHERE id IN (SELECT event FROM resend_events WHERE clip=OLD.id);
+                DELETE FROM resend_events WHERE clip=OLD.id;
+            END
+            """)
         try run("""
             CREATE TRIGGER IF NOT EXISTS clear_relay_digest AFTER DELETE ON delivery_receipts BEGIN
                 DELETE FROM relay_delivery_digests WHERE id=OLD.id AND peer=OLD.peer;
@@ -258,11 +266,12 @@ final class Library {
         return "bytes:" + Codec.hash(clip.bytes)
     }
 
-    private func insert(_ clip: Clip, source: String, pinned: Bool = false, key: String, received: Bool? = false) throws {
+    private func insert(_ clip: Clip, source: String, pinned: Bool = false, key: String, received: Bool? = false,
+                        captured: Date? = nil) throws {
         try run("INSERT INTO clips(id,name,kind,source,pinned,data,content_key,captured,uti,shared,received) VALUES(?,?,?,?,CAST(? AS INTEGER),?,?,CAST(? AS REAL),?,CAST(? AS INTEGER),CAST(NULLIF(?,'') AS INTEGER))",
                 [.text(clip.id.uuidString), .text(clip.name), .text(clip.kind), .text(source),
                  .text(pinned ? "1" : "0"), .bytes(try Codec.pack(clip)), .text(key),
-                 .text(String(clip.date.timeIntervalSince1970)), .text(clip.type), .text(received == true ? "1" : "0"), .text(received.map { $0 ? "1" : "0" } ?? "")])
+                 .text(String((captured ?? clip.date).timeIntervalSince1970)), .text(clip.type), .text(received == true ? "1" : "0"), .text(received.map { $0 ? "1" : "0" } ?? "")])
     }
 
     // Incoming messages and archives retain their original IDs for retries and acknowledgements.
@@ -274,12 +283,24 @@ final class Library {
         do {
             try clip.validate()
             let id = clip.id.uuidString
-            if let previous = try query("SELECT data FROM clips WHERE id=?", [.text(id)], {self.blob($0,0)}).first {
+            let stored = try query("SELECT data FROM clips WHERE id=?", [.text(id)], {self.blob($0,0)}).first
+            if let previous = stored {
                 let existing = try Codec.read(Clip.self, previous)
                 guard existing.bytes == clip.bytes, existing.type == clip.type, existing.plain == clip.plain,
                       existing.kind == clip.kind else { throw RelayFailure.invalid }
             } else {
-                try insert(clip, source: source, key: contentKey(clip), received: received)
+                let key = contentKey(clip)
+                let duplicate = received ? try query("SELECT id FROM clipboard_history WHERE content_key=?", [.text(key)]) {
+                    self.string($0, 0)
+                }.first : nil
+                try insert(clip, source: source, key: key, received: received, captured: received ? .now : nil)
+                if let duplicate {
+                    try run("""
+                        UPDATE clips SET (expires,expiry_seconds)=
+                            (SELECT expires,expiry_seconds FROM clips WHERE id=?)
+                        WHERE id=?
+                        """, [.text(duplicate), .text(id)])
+                }
             }
             if sendToPeers {
                 try run("INSERT OR IGNORE INTO share_send SELECT ?, id FROM effective_peers", [.text(id)])
@@ -294,8 +315,22 @@ final class Library {
                 }
                 var targetedClip = clip
                 targetedClip.deviceOnly = true
-                for peer in targeted.peers where try pending(id, peer: peer) == nil {
-                    try queue(id, peer: peer, wire: targetedClip.sealForDelivery(from: targeted.sender, to: peer))
+                targetedClip.date = .now
+                for peer in targeted.peers {
+                    let previous = try deliveryEvent(id, to: peer)
+                    guard try pending(previous, peer: peer) == nil else { continue }
+                    guard stored != nil else {
+                        try queue(id, peer: peer, wire: targetedClip.sealForDelivery(from: targeted.sender, to: peer))
+                        continue
+                    }
+                    // Each deliberate resend needs its own ID for receipts and the immutable relay object.
+                    var resend = targetedClip
+                    resend.id = UUID()
+                    let event = resend.id.uuidString
+                    try queue(event, peer: peer, wire: resend.sealForDelivery(from: targeted.sender, to: peer))
+                    try run("INSERT OR REPLACE INTO resend_events VALUES(?,?,?)", [.text(id), .text(peer.id), .text(event)])
+                    try run("DELETE FROM delivery_receipts WHERE id=? AND peer=?", [.text(previous), .text(peer.id)])
+                    try completeSharedSend(id, to: peer)
                 }
             }
             if let (receipt, peer, wire) = terminalReceipt {
@@ -361,12 +396,13 @@ final class Library {
     }
 
     private func prune(protecting saved: Set<String>) throws {
-        try run("DELETE FROM clips WHERE pinned=0 AND id NOT IN (SELECT id FROM hub_history) AND rowid NOT IN (SELECT rowid FROM clips WHERE id NOT IN (SELECT id FROM hub_history) ORDER BY rowid DESC LIMIT 1000) AND id NOT IN (SELECT id FROM pending) AND id NOT IN (SELECT id FROM share_send)")
+        try run("DELETE FROM clips WHERE pinned=0 AND id NOT IN (SELECT id FROM hub_history) AND rowid NOT IN (SELECT rowid FROM clips WHERE id NOT IN (SELECT id FROM hub_history) ORDER BY rowid DESC LIMIT 1000) AND id NOT IN (SELECT id FROM pending) AND id NOT IN (SELECT id FROM share_send) AND id NOT IN (SELECT clip FROM resend_events JOIN pending ON event=pending.id)")
         var size = try query("SELECT COALESCE(SUM(length(data)),0) FROM clips WHERE id NOT IN (SELECT id FROM hub_history)") { sqlite3_column_int64($0, 0) }.first ?? 0
         guard size > 160_000_000 else { return }
         let removable = try query("""
             SELECT id,length(data) FROM clips WHERE pinned=0
             AND id NOT IN (SELECT id FROM pending) AND id NOT IN (SELECT id FROM share_send)
+            AND id NOT IN (SELECT clip FROM resend_events JOIN pending ON event=pending.id)
             AND id NOT IN (SELECT id FROM hub_history)
             ORDER BY rowid
             """) { (self.string($0, 0), sqlite3_column_int64($0, 1)) }
@@ -875,11 +911,20 @@ final class Library {
     }
     func pending(_ id:String,peer:Peer)throws->Data? {try query("SELECT wire FROM pending WHERE id=? AND peer=?",[.text(id),.text(peer.id)]){self.blob($0,0)}.first}
     func pendingIDs(_ peer:Peer)throws->[String] {try query("SELECT id FROM pending WHERE peer=? ORDER BY rowid LIMIT 30",[.text(peer.id)]){self.string($0,0)}}
+    func deliveryEvent(_ id: String, to peer: Peer) throws -> String {
+        try query("SELECT event FROM resend_events WHERE clip=? AND peer=?", [.text(id), .text(peer.id)]) {
+            self.string($0, 0)
+        }.first ?? id
+    }
     func deliveryStates(_ id: String) throws -> [String: DeliveryState] {
         let rows = try query("""
-            SELECT peer, state FROM delivery_receipts WHERE id=?
-            UNION ALL SELECT peer, 'pending' FROM pending WHERE id=?
-            UNION ALL SELECT peer, 'pending' FROM share_send WHERE id=?
+            WITH events AS (
+                SELECT peer, event FROM resend_events WHERE clip=?
+                UNION ALL SELECT id, ? FROM effective_peers WHERE id NOT IN (SELECT peer FROM resend_events WHERE clip=?)
+            )
+            SELECT events.peer, state FROM events JOIN delivery_receipts d ON d.id=event AND d.peer=events.peer
+            UNION ALL SELECT events.peer, 'pending' FROM events JOIN pending p ON p.id=event AND p.peer=events.peer
+            UNION ALL SELECT events.peer, 'pending' FROM events JOIN share_send s ON s.id=event AND s.peer=events.peer
             """, [.text(id), .text(id), .text(id)]) {
                 (self.string($0, 0), DeliveryState(rawValue: self.string($0, 1)) ?? .pending)
             }
@@ -888,9 +933,10 @@ final class Library {
 
     func cancelPendingDelivery(_ id: String, to peer: Peer) throws -> Bool {
         lock.lock(); defer { lock.unlock() }
-        let key = DeliveryKey(id: id, peer: peer.id)
+        let event = try deliveryEvent(id, to: peer)
+        let key = DeliveryKey(id: event, peer: peer.id)
         guard !sending.contains(key), !hasPullLease(key) else { return false }
-        let args: [Value] = [.text(id), .text(peer.id)]
+        let args: [Value] = [.text(event), .text(peer.id)]
         try run("BEGIN IMMEDIATE")
         do {
             let exists = try query("""
@@ -900,7 +946,7 @@ final class Library {
             if exists {
                 try run("INSERT OR IGNORE INTO private_clips SELECT id FROM clips WHERE id=?", [.text(id)])
                 try run("DELETE FROM pending WHERE id=? AND peer=?", args)
-                try completeSharedSend(id, to: peer)
+                try completeSharedSend(event, to: peer)
             }
             try run("COMMIT")
             return exists

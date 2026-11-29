@@ -2,6 +2,35 @@ import XCTest
 import UIKit
 
 final class HistoryUITests: XCTestCase {
+    @MainActor func testSendingUsesInlineDeliveryStatus() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--history-ui-qa", "--fixture-history", "-AppleLanguages", "(en)", "-setupGuide.dismissed", "YES", "-ui.language", "en"]
+        app.launch()
+        let send = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "history.send.")).firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        send.tap()
+        app.buttons["Studio Mac"].tap()
+        XCTAssertTrue(app.staticTexts["Waiting for the device"].waitForExistence(timeout: 12))
+        XCTAssertFalse(app.descendants(matching: .any)["phone.notice"].exists)
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].exists)
+    }
+
+    @MainActor func testPendingNoticeKeepsBottomNavigationUsable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--history-ui-qa", "--pending-notice", "-AppleLanguages", "(en)", "-setupGuide.dismissed", "YES", "-ui.language", "en"]
+        app.launch()
+        let pending = app.staticTexts["Pending · Studio Mac"]
+        let tabs = app.tabBars
+        XCTAssertTrue(pending.waitForExistence(timeout: 5))
+        XCTAssertLessThan(pending.frame.maxY, tabs.firstMatch.frame.minY)
+        tabs.buttons["Devices"].tap()
+        XCTAssertTrue(app.navigationBars["Devices"].exists)
+        tabs.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].exists)
+        XCTAssertTrue(pending.exists)
+    }
+
     @MainActor func testKeyboardCapturesCopiedURL() {
         continueAfterFailure = false
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")

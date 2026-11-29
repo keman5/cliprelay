@@ -11,6 +11,7 @@ import Combine
 import UIKit
 import AudioToolbox
 import VisionKit
+import Network
 #endif
 
 @MainActor final class Model: ObservableObject {
@@ -28,6 +29,7 @@ import VisionKit
     private var phoneVersion: (Int64, Int64) = (-1, -1)
     private var readingPhoneClipboard = false
     private var phoneSendRequested = false
+    private var phoneWiFi: NWPathMonitor?
     @Published var phoneRoute = ClipRelayPreferences.defaults.string(forKey: "phone.lastRoute")
     #endif
     var transfer:Exchange?
@@ -72,6 +74,7 @@ import VisionKit
                     try library.save(.text("https://developer.apple.com/design"), source: "Studio Mac", received: true)
                     try library.save(.text("let accent = Color.indigo"), source: "Local")
                 }
+                if ProcessInfo.processInfo.arguments.contains("--pending-notice") { notice = "Pending · Studio Mac" }
                 reload()
             } catch { notice = error.localizedDescription }
             return
@@ -114,6 +117,12 @@ import VisionKit
             #if os(iOS)
             reload()
             x.didSend = { [weak self] route in Task { @MainActor in self?.recordPhoneRoute(route) } }
+            x.didDiscover = { [weak self] services in
+                Task { @MainActor in
+                    guard let self, self.peers.contains(where: { services.contains($0.service) }) else { return }
+                    self.retryPhoneSync()
+                }
+            }
             if !peers.isEmpty { startNetworking() }
             #else
             reload()
@@ -239,6 +248,32 @@ import VisionKit
         }
         do { try transfer.start(); ready = true }
         catch { notice = error.localizedDescription }
+        guard phoneWiFi == nil else { return }
+        let monitor = NWPathMonitor(requiredInterfaceType: .wifi)
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor in
+                guard let self, UIApplication.shared.applicationState == .active else { return }
+                self.refreshPhoneDiscovery()
+                self.retryPhoneSync()
+            }
+        }
+        phoneWiFi = monitor
+        monitor.start(queue: .main)
+    }
+
+    func refreshPhoneDiscovery() {
+        guard !peers.isEmpty, ClipRelayPreferences.discoveryEnabled else { return }
+        if ready {
+            transfer?.restartBrowsing()
+        } else { startNetworking() }
+    }
+
+    private func retryPhoneSync() {
+        guard UIApplication.shared.applicationState == .active, !peers.isEmpty, !ClipRelayPreferences.paused,
+              ClipRelayPreferences.defaults.object(forKey: "phone.retry") as? Bool ?? true else { return }
+        if busy { phoneSendRequested = true }
+        else { Task { await syncConfigured(quietly: true) } }
     }
     #endif
     func operation(_ body:()throws->Void) {do{try body();notice="";reload()}catch{notice=error.localizedDescription}}
@@ -537,20 +572,16 @@ import VisionKit
                 }
                 if let pullError { throw pullError }
             }
+            #if os(iOS)
+            if quietly { return }
+            #endif
             if !quietly || !routes.isEmpty || received > 0 || !failures.isEmpty {
                 if !failures.isEmpty {
                     report(ClipRelayPreferences.localized("Pending") + " · " + failures.joined(separator: ", "))
                 } else if !quietly && !unavailable.isEmpty && routes.isEmpty && received == 0 {
                     report(ClipRelayPreferences.localized("Device or relay unavailable") + " · " + unavailable.joined(separator: ", "))
                 } else {
-                    #if os(iOS)
-                    let showResult = !quietly
-                    #else
-                    let showResult = true
-                    #endif
-                    if showResult {
-                        report("↑ \(routes.count)  ↓ \(received)  \(Set(routes).sorted().map(ClipRelayPreferences.localized).joined(separator: ", "))")
-                    }
+                    report("↑ \(routes.count)  ↓ \(received)  \(Set(routes).sorted().map(ClipRelayPreferences.localized).joined(separator: ", "))")
                 }
             }
         } catch {if !quietly {report(error.localizedDescription)}}

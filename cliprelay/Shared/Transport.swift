@@ -47,6 +47,7 @@ final class Exchange {
     var didSend: ((String) -> Void)?
     var listenerChanged: (@MainActor (NWError?) -> Void)?
     var didUpdateDelivery: (() -> Void)?
+    var didDiscover: ((Set<String>) -> Void)?
     init(_ library: Library, _ me: Identity, mode: Mode = .legacy, forwardingAllowed: @escaping () -> Bool = {
         UserDefaults.standard.bool(forKey: "relay.lanForwarding")
     }, directoryAllowed: @escaping () -> Bool = {
@@ -119,15 +120,24 @@ final class Exchange {
         } else {
             advertisement?.stop()
             advertisement = nil
-            io.sync {
-                browser?.cancel()
-                browser = nil
-                endpoints.removeAll()
-                nearby.removeAll()
-                phoneInvitations.removeAll()
-                localNetworkDenied = false
-            }
+            stopBrowsing()
         }
+    }
+
+    private func stopBrowsing() {
+        io.sync {
+            browser?.cancel()
+            browser = nil
+            endpoints.removeAll()
+            nearby.removeAll()
+            phoneInvitations.removeAll()
+            localNetworkDenied = false
+        }
+    }
+
+    func restartBrowsing() {
+        stopBrowsing()
+        startBrowsing()
     }
 
     func startBrowsing() {
@@ -160,9 +170,11 @@ final class Exchange {
                         }
                     }
                 }
+                let added = Set(next.keys).subtracting(self.endpoints.keys).subtracting([self.me.peer.service])
                 self.endpoints=next
                 self.nearby=nearby
                 self.phoneInvitations = phones
+                if !added.isEmpty { self.didDiscover?(added) }
             }
             self.browser = browser
             browser.start(queue: io)
@@ -187,6 +199,10 @@ final class Exchange {
                 return false
             }
         } ?? (try? library.lanAddress(peer)).flatMap(Self.localEndpoint)
+    }
+    private func pairedService(for peer: Peer) -> NWEndpoint? {
+        guard ClipRelayPreferences.discoveryEnabled, !isLocalNetworkDenied else { return nil }
+        return .service(name: peer.service, type: "_cliprelay._tcp", domain: "local.", interface: nil)
     }
     var isLocalNetworkDenied: Bool { io.sync { localNetworkDenied } }
     func nearbyInvitations(macOnly: Bool = false) -> [String:String] {
@@ -512,20 +528,28 @@ final class Exchange {
     }
     func sendLAN(_ wire:Data,id:String,to peer:Peer,at address:NWEndpoint?=nil,purpose:String="ack") async throws {
         guard transferAllowed() else { throw RelayFailure.unavailable }
-        guard let endpoint=address ?? endpoint(for:peer) else {throw RelayFailure.unavailable}
+        let known = address ?? endpoint(for: peer)
+        #if os(iOS)
+        // The peer's Bonjour name is known from pairing before the browser reports it.
+        let endpoint = known ?? pairedService(for: peer)
+        #else
+        let endpoint = known
+        #endif
+        guard let endpoint else { throw RelayFailure.unavailable }
         let ack = try await exchange(wire, endpoint: endpoint, pairing: false, timeout: purpose == "ack" && wire.count < 65_536 ? 2 : 8)
         let (receipt,_) = try Codec.read(Envelope.self,ack).open(me,peers:[peer],purpose:purpose)
         guard receipt == Data(id.utf8) else {throw RelayFailure.invalid}
     }
     func pullLAN(from peer: Peer) async throws -> Int {
         guard try library.peers().contains(peer) else { throw RelayFailure.unauthorized }
-        guard let endpoint = endpoint(for: peer) else { throw RelayFailure.unavailable }
+        let discoveredEndpoint = endpoint(for: peer)
+        guard let endpoint = discoveredEndpoint ?? pairedService(for: peer) else { throw RelayFailure.unavailable }
         var receipt = Data()
         for count in 0..<30 {
             try Task.checkCancellation()
             guard transferAllowed() else { throw RelayFailure.unavailable }
             let request = try Envelope.seal(receipt, from: me, to: peer, purpose: "lan-pull")
-            let wire = try await exchange(request, endpoint: endpoint, pairing: false, timeout: 8)
+            let wire = try await exchange(request, endpoint: endpoint, pairing: false, timeout: count == 0 && discoveredEndpoint == nil ? 3 : 8)
             let reply = try Codec.read(Envelope.self, wire)
             if let (done, _) = try? reply.open(me, peers: [peer], purpose: "lan-pull-done"), done.isEmpty { return count }
             let (body, sender) = try reply.open(me, peers: [peer])
@@ -610,7 +634,7 @@ final class Exchange {
     @discardableResult func flush(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil, only idFilter: String? = nil) async throws -> [String] {
         guard try library.peers().contains(peer) else { throw RelayFailure.unauthorized }
         var routes: [String] = []
-        for id in try idFilter.map({ [$0] }) ?? library.pendingIDs(peer) {
+        for id in try idFilter.map({ [try library.deliveryEvent($0, to: peer)] }) ?? library.pendingIDs(peer) {
             guard transferAllowed() else { break }
             guard let wire = try library.claimPending(id, to: peer) else { continue }
             defer { library.releasePending(id, to: peer) }
