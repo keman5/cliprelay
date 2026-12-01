@@ -393,7 +393,6 @@ struct MacSettingsPanel: View {
     @State private var confirmRemove = false
     @State private var launchStatus = SMAppService.Status.notRegistered
     @State private var shortcutRecording = false
-    @State private var shortcutMonitor: Any?
     @State private var confirmClear = false
     @State private var confirmRetention = false
     @State private var pendingRetention = 0
@@ -441,16 +440,40 @@ struct MacSettingsPanel: View {
             toggle("同步提示音", "收到新剪贴板内容时播放提示音", $sound)
             Divider()
             row("唤起快捷键", "打开菜单栏弹窗") {
-                Text(model.shortcutAvailable ? shortcutTitle : ClipRelayPreferences.localized("Menu shortcut is unavailable")).font(.system(.callout, design: .monospaced))
-                Button(shortcutRecording ? "取消录制" : "录制新快捷键") {
-                    if shortcutRecording { stopRecording() } else { recordShortcut() }
+                if shortcutRecording {
+                    Text("Press a combination or tap a key twice").font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Text(model.shortcutAvailable ? shortcutTitle : ClipRelayPreferences.localized("Menu shortcut is unavailable"))
+                        .font(.system(.callout, design: .monospaced))
                 }
+                Button(shortcutRecording ? "取消录制" : "录制新快捷键") {
+                    if shortcutRecording {
+                        stopRecording()
+                    } else {
+                        shortcutRecording = true
+                        model.menuController?.onRecordingShortcut = stopRecording
+                    }
+                }
+                .background(MacShortcutRecorder(recording: shortcutRecording, cancel: stopRecording) { key, flags in
+                    if applyShortcut(key, flags) { stopRecording() }
+                })
+                .macFeedbackTarget("settings.shortcut")
                 Button("Restore default shortcut") {
                     stopRecording()
-                    applyShortcut(MacMenuShortcut.defaultKeyCode, MacMenuShortcut.defaultModifiers)
+                    _ = applyShortcut(MacMenuShortcut.defaultKeyCode, MacMenuShortcut.defaultModifiers)
                 }
                 .disabled(model.shortcutAvailable && !shortcutRecording && keyCode == MacMenuShortcut.defaultKeyCode && modifiers == MacMenuShortcut.defaultModifiers)
-                .macFeedbackTarget("settings.shortcut")
+            }
+            if model.doublePressNeedsPermission {
+                row("Input Monitoring", "Allow your double-press shortcut to work in other apps.") {
+                    Button("Open Input Monitoring Settings") {
+                        if CGRequestListenEventAccess() {
+                            model.menuController?.refreshDoublePressMonitoring()
+                        } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                }
             }
             Divider()
             row("语言", "设置界面语言") {
@@ -586,7 +609,7 @@ struct MacSettingsPanel: View {
                 authorizeHistoryChange(at: "settings.clearHistory") {
                     guard let library = model.library else { throw RelayFailure.storage }
                     try library.clearHistory()
-                    model.macClipboardReport = ""
+                    model.macClipboardToast.dismiss()
                 }
             }
         } message: {
@@ -678,37 +701,30 @@ struct MacSettingsPanel: View {
                          11: "B", 12: "Q", 13: "W", 14: "E", 15: "R", 16: "Y", 17: "T", 18: "1", 19: "2",
                          20: "3", 21: "4", 22: "6", 23: "5", 25: "9", 26: "7", 28: "8", 29: "0", 31: "O",
                          32: "U", 34: "I", 35: "P", 37: "L", 38: "J", 40: "K", 45: "N", 46: "M", 49: "Space"]
-        return glyphs + (ansiKeys[keyCode] ?? " [\(keyCode)]")
+        let special = [kVK_Control: "⌃", kVK_RightControl: "⌃", kVK_Command: "⌘", kVK_RightCommand: "⌘",
+                       kVK_Option: "⌥", kVK_RightOption: "⌥", kVK_Shift: "⇧", kVK_RightShift: "⇧",
+                       kVK_CapsLock: "⇪", kVK_Function: "Fn", kVK_Return: "↩", kVK_ANSI_KeypadEnter: "⌤",
+                       kVK_Tab: "⇥", kVK_Escape: "⎋", kVK_Delete: "⌫", kVK_ForwardDelete: "⌦",
+                       kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓"]
+        let key = special[keyCode] ?? ansiKeys[keyCode] ?? "[\(keyCode)]"
+        return modifiers == MacMenuShortcut.doublePress ? "\(key) ×2" : glyphs + key
     }
 
-    private func applyShortcut(_ key: Int, _ flags: Int) {
-        guard model.menuController?.registerShortcut(key: key, modifiers: flags) == true else { return }
+    private func applyShortcut(_ key: Int, _ flags: Int) -> Bool {
+        guard let controller = model.menuController else {
+            model.showMacFeedback(ClipRelayPreferences.localized("Menu shortcut is unavailable"), at: "settings.shortcut")
+            return false
+        }
+        guard controller.registerShortcut(key: key, modifiers: flags) else { return false }
         keyCode = key
         modifiers = flags
-    }
-
-    private func recordShortcut() {
-        shortcutRecording = true
-        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == 53 { stopRecording(); return nil }
-            if event.keyCode == 48 { stopRecording(); return event }
-            let flags = event.modifierFlags
-            var carbon = 0
-            if flags.contains(.command) { carbon |= cmdKey }
-            if flags.contains(.option) { carbon |= optionKey }
-            if flags.contains(.control) { carbon |= controlKey }
-            if flags.contains(.shift) { carbon |= shiftKey }
-            guard carbon & (cmdKey | optionKey | controlKey) != 0 else { return nil }
-            applyShortcut(Int(event.keyCode), carbon)
-            stopRecording()
-            return nil
-        }
+        model.showMacFeedback("", at: "settings.shortcut")
+        return true
     }
 
     private func stopRecording() {
-        if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor) }
-        shortcutMonitor = nil
         shortcutRecording = false
+        model.menuController?.onRecordingShortcut = nil
     }
 
     private func testRelay() async {

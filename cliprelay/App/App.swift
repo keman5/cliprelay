@@ -39,10 +39,11 @@ import Network
     private weak var macHistoryLibrary: Library?
     private var macHistoryVersion: (Int64, Int64) = (-1, -1)
     @Published private(set) var macFeedback: MacActionFeedback?
-    @Published var macClipboardReport = ""
+    let macClipboardToast = MacClipboardToastState()
     @Published private(set) var macPauseUntil: Date?
     weak var menuController: MacMenuController?
     @Published var shortcutAvailable = false
+    @Published var doublePressNeedsPermission = false
     @Published var listenerIssue: String?
     @Published private(set) var lastTransferRoute: String?
     private let clipboardSettings: UserDefaults
@@ -432,7 +433,7 @@ import Network
             if sendToPeers { syncRequested = true }
         }
         if !saved.failures.isEmpty {
-            macClipboardReport = saved.report("Saved %lld items")
+            macClipboardToast.show(saved.report("Saved %lld items"))
         }
     }
 

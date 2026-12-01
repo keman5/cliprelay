@@ -209,13 +209,17 @@ struct MacWorkspace: View {
 /// view loop and SwiftUI's own key handlers in charge of navigation.
 struct MacWorkspaceFocus: NSViewRepresentable {
     @Binding var keyboardNavigation: Bool
+    var handleKey: ((NSEvent, NSWindow) -> Bool)? = nil
 
     func makeNSView(context: Context) -> FocusView {
-        FocusView(keyboardNavigation: $keyboardNavigation)
+        let view = FocusView(keyboardNavigation: $keyboardNavigation)
+        view.handleKey = handleKey
+        return view
     }
 
     func updateNSView(_ view: FocusView, context: Context) {
         view.keyboardNavigation = $keyboardNavigation
+        view.handleKey = handleKey
     }
 
     static func dismantleNSView(_ view: FocusView, coordinator: ()) {
@@ -224,6 +228,7 @@ struct MacWorkspaceFocus: NSViewRepresentable {
 
     final class FocusView: NSView {
         var keyboardNavigation: Binding<Bool>
+        var handleKey: ((NSEvent, NSWindow) -> Bool)?
         private var hasInteracted = false
         private var keyObserver: NSObjectProtocol?
         private var eventMonitor: Any?
@@ -266,6 +271,7 @@ struct MacWorkspaceFocus: NSViewRepresentable {
                 keyboardNavigation.wrappedValue = false
                 return false
             }
+            if handleKey?(event, window) == true { return true }
             let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
             if event.keyCode == 48, modifiers.subtracting(.shift).isEmpty {
                 keyboardNavigation.wrappedValue = true

@@ -88,6 +88,7 @@ struct MacHistory: View {
                 Divider()
                 if batch { batchBar }
                 historyList(visible, selected: selected)
+                    .macClipboardToast(model.macClipboardToast)
                 Divider()
                 MacClipComposer(model: model)
             }
@@ -397,14 +398,33 @@ struct MacHistory: View {
 
 struct MacClipTile: View {
     let row: Summary
+    var imageLibrary: Library? = nil
+    @State private var preview: (id: String, image: CGImage)?
+
+    private var previewID: String? { row.macKind == .image && imageLibrary != nil ? row.id : nil }
+
     var body: some View {
         let kind = row.macKind
-        Text(row.macFormat)
-            .font(.system(size: 10, weight: .semibold)).foregroundStyle(kind.color)
-            .lineLimit(1).minimumScaleFactor(0.68)
-            .padding(.horizontal, 3)
-            .frame(width: 42, height: 34)
-            .background(kind.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
+        Group {
+            if let preview, preview.id == previewID {
+                Image(decorative: preview.image, scale: 1)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Text(row.macFormat)
+                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(kind.color)
+                    .lineLimit(1).minimumScaleFactor(0.68)
+                    .padding(.horizontal, 3)
+            }
+        }
+        .frame(width: 42, height: 34)
+        .background(kind.color.opacity(0.14))
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .task(id: previewID) {
+            guard let id = previewID, let imageLibrary, preview?.id != id else { return }
+            guard let image = await ClipAttachment.load(id, from: imageLibrary)?.thumbnail, !Task.isCancelled else { return }
+            preview = (id, image)
+        }
     }
 }
 
@@ -469,33 +489,8 @@ struct MacClipComposer: View {
     private var hasContent: Bool { !draft.isEmpty || !pastedClips.isEmpty }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if !model.macClipboardReport.isEmpty {
-                HStack(alignment: .top) {
-                    ViewThatFits(in: .vertical) {
-                        clipboardReportText
-                        ScrollView { clipboardReportText }
-                    }
-                    .frame(maxHeight: 96)
-                    Button { model.macClipboardReport = "" } label: {
-                        Image(systemName: "xmark").padding(4)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Dismiss clipboard report")
-                }
-                .padding(.horizontal, 12).padding(.top, 8)
-            }
-            composer
-        }
-        .background(palette.raised)
-    }
-
-    private var clipboardReportText: some View {
-        Text(verbatim: model.macClipboardReport)
-            .font(.caption)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
+        composer
+            .background(palette.raised)
     }
 
     private var composer: some View {
@@ -577,7 +572,7 @@ struct MacClipComposer: View {
         do {
             let batch = try clipboardClips(in: pasteboard)
             pastedClips.append(contentsOf: batch.clips)
-            if !batch.failures.isEmpty { model.macClipboardReport = batch.report("Added %lld items to the draft") }
+            if !batch.failures.isEmpty { model.macClipboardToast.show(batch.report("Added %lld items to the draft")) }
         } catch { report(error) }
     }
 
@@ -593,7 +588,7 @@ struct MacClipComposer: View {
     @discardableResult private func save(_ batch: MacClipBatch) -> MacClipBatch {
         let saved = batch.save { try model.save([$0]) }
         if !saved.clips.isEmpty { model.reload() }
-        if !saved.failures.isEmpty { model.macClipboardReport = saved.report("Saved %lld items") }
+        if !saved.failures.isEmpty { model.macClipboardToast.show(saved.report("Saved %lld items")) }
         return saved
     }
 

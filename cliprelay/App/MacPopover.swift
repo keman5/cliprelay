@@ -6,6 +6,21 @@ import SwiftUI
 enum MacMenuShortcut {
     static let defaultKeyCode = kVK_ANSI_V
     static let defaultModifiers = cmdKey | shiftKey
+    static let doublePress = -1
+
+    static func systemReserves(key: Int, modifiers: Int) -> Bool {
+        if key == kVK_Tab && (modifiers == cmdKey || modifiers == cmdKey | shiftKey) { return true }
+        if key == kVK_Escape && modifiers == cmdKey | optionKey { return true }
+        let flags = modifiers == doublePress ? 0 : modifiers
+        var hotkeys: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&hotkeys) == noErr,
+              let entries = hotkeys?.takeRetainedValue() as? [[String: Any]] else { return false }
+        return entries.contains {
+            ($0[kHISymbolicHotKeyEnabled as String] as? NSNumber)?.boolValue == true
+                && ($0[kHISymbolicHotKeyCode as String] as? NSNumber)?.intValue == key
+                && ($0[kHISymbolicHotKeyModifiers as String] as? NSNumber)?.intValue == flags
+        }
+    }
 }
 
 struct MenuContent: View {
@@ -14,12 +29,16 @@ struct MenuContent: View {
     var openPrivacy: () -> Void = {}
     var close: () -> Void = {}
     var showCopyConfirmation: () -> Void = {}
+    var openedByShortcut = false
+    var copyItem: ((Summary) -> Bool)? = nil
     @State private var kind: MacClipKind?
     @State private var pinnedOnly = false
     @State private var search = MacHistorySearch()
     @State private var matches: (request: MacHistorySearch, rows: [Summary])?
     @State private var pairing = false
     @State private var selectedID: String?
+    @State private var keyboardSelection: String?
+    @State private var historyVisible = false
     @State private var session = MacHistorySession()
     @FocusState private var searching: Bool
     @State private var keyboardNavigation = false
@@ -57,7 +76,12 @@ struct MenuContent: View {
                 }
                 MacHistoryGate {
                     if let detail { MacClipDetail(model: model, row: detail) { copyAndClose(detail) } }
-                    else { history.task(id: search) { [search] in await findMatches(for: search) } }
+                    else {
+                        history
+                            .onAppear { historyVisible = true }
+                            .onDisappear { historyVisible = false }
+                            .task(id: search) { [search] in await findMatches(for: search) }
+                    }
                 }
             }
         }
@@ -65,7 +89,7 @@ struct MenuContent: View {
         .background(palette.surface)
         .foregroundStyle(palette.text)
         .focusEffectDisabled(!keyboardNavigation)
-        .background(MacWorkspaceFocus(keyboardNavigation: $keyboardNavigation))
+        .background(MacWorkspaceFocus(keyboardNavigation: $keyboardNavigation, handleKey: handleHistoryKey))
         .macFeedbackOverlay(pairing ? nil : model.macFeedback)
         .onReceive(model.$macHistoryRows) {
             session.update($0)
@@ -112,6 +136,7 @@ struct MenuContent: View {
 
     private var history: some View {
         let rows = records
+        let highlighted = highlightedRow(in: rows)?.id
         return VStack(spacing: 0) {
             connectionBar
             HStack(spacing: 8) {
@@ -137,41 +162,54 @@ struct MenuContent: View {
             .padding(.bottom, 9)
             Rectangle().fill(palette.divider).frame(height: 1)
 
-            ScrollView {
-                if rows.isEmpty && (search.query.isEmpty || matches?.request.query == search.query) {
-                    Text(search.query.isEmpty && !pinnedOnly && kind == nil ? "No clipboard history" : "No matching items")
-                        .font(.system(size: 13))
-                        .foregroundStyle(palette.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 28)
-                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.line, style: StrokeStyle(dash: [4, 4])) }
-                        .padding(14)
-                } else if !search.query.isEmpty && matches?.request.query != search.query {
-                    ProgressView("Searching…").controlSize(.small).padding()
-                } else {
-                    LazyVStack(spacing: 0) {
-                        ForEach(rows) { row in
-                            VStack(spacing: 0) {
-                                Button { copyAndClose(row) } label: { label(for: row) }
-                                    .buttonStyle(MacMenuRowStyle())
-                                    .accessibilityIdentifier("mac.menu.copy.\(row.id)")
-                                    .macFeedbackTarget("menu.row.\(row.id)")
-                                    .contextMenu {
-                                        Button("Copy") { copyAndClose(row) }
-                                        Button("Details") { selectedID = row.id }
-                                        if !model.peers.isEmpty {
-                                            MacSendClip(model: model, id: row.id, feedbackTarget: "menu.row.\(row.id)")
-                                        }
+            ScrollViewReader { reader in
+                historyRows(rows, highlighted: highlighted)
+                    .onChange(of: highlighted) { _, id in
+                        if let id { reader.scrollTo(id) }
+                    }
+                    .macClipboardToast(model.macClipboardToast)
+            }
+            MacClipComposer(model: model, compact: true)
+        }
+    }
+
+    private func historyRows(_ rows: [Summary], highlighted: String?) -> some View {
+        ScrollView {
+            if rows.isEmpty && (search.query.isEmpty || matches?.request.query == search.query) {
+                Text(search.query.isEmpty && !pinnedOnly && kind == nil ? "No clipboard history" : "No matching items")
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.line, style: StrokeStyle(dash: [4, 4])) }
+                    .padding(14)
+            } else if !search.query.isEmpty && matches?.request.query != search.query {
+                ProgressView("Searching…").controlSize(.small).padding()
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(rows) { row in
+                        VStack(spacing: 0) {
+                            Button { copyAndClose(row) } label: { label(for: row) }
+                                .buttonStyle(MacMenuRowStyle())
+                                .background(row.id == highlighted ? palette.accentSoft : .clear)
+                                .accessibilityAddTraits(row.id == highlighted ? .isSelected : [])
+                                .accessibilityIdentifier("mac.menu.copy.\(row.id)")
+                                .macFeedbackTarget("menu.row.\(row.id)")
+                                .contextMenu {
+                                    Button("Copy") { copyAndClose(row) }
+                                    Button("Details") { selectedID = row.id }
+                                    if !model.peers.isEmpty {
+                                        MacSendClip(model: model, id: row.id, feedbackTarget: "menu.row.\(row.id)")
                                     }
-                                Rectangle().fill(palette.divider).frame(height: 1)
-                            }
+                                }
+                            Rectangle().fill(palette.divider).frame(height: 1)
                         }
+                        .id(row.id)
                     }
                 }
             }
-            .scrollIndicators(.never)
-            MacClipComposer(model: model, compact: true)
         }
+        .scrollIndicators(.never)
     }
 
     private var connectionBar: some View {
@@ -221,8 +259,50 @@ struct MenuContent: View {
     }
 
     func copyAndClose(_ row: Summary) {
-        if model.copy(row, showConfirmation: false) { showCopyConfirmation() }
+        if copyItem?(row) ?? model.copy(row, showConfirmation: false) { showCopyConfirmation() }
         else { model.showMacFeedback(model.notice, at: selectedID == row.id ? "detail.copy" : "menu.row.\(row.id)") }
+    }
+
+    private func highlightedRow(in rows: [Summary]) -> Summary? {
+        rows.first { $0.id == keyboardSelection } ?? (openedByShortcut || keyboardSelection != nil ? rows.first : nil)
+    }
+
+    private func handleHistoryKey(_ event: NSEvent, window: NSWindow) -> Bool {
+        guard historyVisible, !pairing, selectedID == nil else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
+            keyboardNavigation = false
+            searching = true
+            return true
+        }
+        guard modifiers.isEmpty else { return false }
+        let editor = window.firstResponder as? NSTextView
+        if searching {
+            guard event.keyCode == kVK_Escape, editor?.hasMarkedText() != true else { return false }
+            let rows = records
+            searching = false
+            keyboardNavigation = false
+            keyboardSelection = highlightedRow(in: rows)?.id ?? rows.first?.id
+            window.makeFirstResponder(window)
+            return true
+        }
+        guard editor?.isEditable != true else { return false }
+        let rows = records
+        guard !rows.isEmpty else { return false }
+        let current = highlightedRow(in: rows).flatMap { row in rows.firstIndex { $0.id == row.id } }
+        switch Int(event.keyCode) {
+        case kVK_UpArrow, kVK_DownArrow:
+            let step = event.keyCode == kVK_UpArrow ? -1 : 1
+            let next = current.map { min(max(0, $0 + step), rows.count - 1) } ?? 0
+            keyboardSelection = rows[next].id
+            return true
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            guard let current else { return false }
+            if !event.isARepeat { copyAndClose(rows[current]) }
+            return true
+        default:
+            return false
+        }
     }
 
     private var records: [Summary] {
@@ -253,7 +333,7 @@ struct MenuContent: View {
     private func label(for row: Summary) -> some View {
         let masked = MacHistoryPrivacy.isMasked(row.name, sensitive: maskSensitive, codes: maskCodes, forDetail: false)
         return HStack(spacing: 9) {
-            MacClipTile(row: row)
+            MacClipTile(row: row, imageLibrary: masked ? nil : model.library)
             Text(masked ? "••••••••" : row.name)
                 .font(.system(size: row.macKind == .code ? 12 : 13, design: row.macKind == .code ? .monospaced : .default))
                 .lineLimit(1)
@@ -297,15 +377,21 @@ private struct MacMenuRowStyle: ButtonStyle {
     }
 }
 
-@MainActor final class MacMenuController: NSObject, ObservableObject, NSWindowDelegate {
+@MainActor final class MacMenuController: NSObject, ObservableObject, NSWindowDelegate, NSPopoverDelegate {
     @Published var requestedPage: MacWorkspace.Page?
     private var status: NSStatusItem?
     private let popover = NSPopover()
     private var panel: NSPanel?
+    private var localClickMonitor: Any?
+    private var globalClickMonitor: Any?
     private var copyToast: MacCopyToastPanel?
     private var copyToastTask: Task<Void, Never>?
     private var hotKey: EventHotKeyRef?
     private var registeredShortcut: (key: Int, modifiers: Int)?
+    private var hotKeyID: UInt32 = 0
+    private static let hotKeySignature: OSType = 0x436C6950
+    private let doublePressMonitor = MacDoublePressMonitor()
+    var onRecordingShortcut: (() -> Void)?
     private var handler: EventHandlerRef?
     private var model: Model?
     private var openMain: () -> Void = {}
@@ -323,47 +409,96 @@ private struct MacMenuRowStyle: ButtonStyle {
         status = item
         popover.behavior = .transient
         popover.animates = false
+        popover.delegate = self
     }
 
     private func installShortcutHandler() {
         guard handler == nil else { return }
         var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, context in
-            guard let context else { return OSStatus(eventNotHandledErr) }
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
+            var identifier = EventHotKeyID()
+            guard let event, let context,
+                  GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                    nil, MemoryLayout<EventHotKeyID>.size, nil, &identifier) == noErr,
+                  identifier.signature == MacMenuController.hotKeySignature
+            else { return OSStatus(eventNotHandledErr) }
             let controller = Unmanaged<MacMenuController>.fromOpaque(context).takeUnretainedValue()
-            Task { @MainActor in controller.toggle() }
+            let id = identifier.id
+            Task { @MainActor in
+                guard controller.hotKeyID == id else { return }
+                if let recording = controller.onRecordingShortcut { recording() }
+                else { controller.toggle(fromShortcut: true) }
+            }
             return noErr
         }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
 
     func preferences(menuBarVisible: Bool, dockVisible: Bool, key: Int, modifiers: Int) {
         _ = registerShortcut(key: key, modifiers: modifiers)
-        status?.isVisible = menuBarVisible || (!dockVisible && registeredShortcut == nil)
+        status?.isVisible = menuBarVisible || (!dockVisible && (registeredShortcut == nil || model?.doublePressNeedsPermission == true))
         let policy: NSApplication.ActivationPolicy = dockVisible ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 
     func registerShortcut(key: Int, modifiers: Int) -> Bool {
-        installShortcutHandler()
-        if registeredShortcut?.key == key, registeredShortcut?.modifiers == modifiers { return true }
-        guard handler != nil,
-              let keyCode = UInt32(exactly: key), let modifierFlags = UInt32(exactly: modifiers)
-        else { return false }
-        let identifier = EventHotKeyID(signature: 0x436C6950, id: 1)
+        if registeredShortcut?.key == key, registeredShortcut?.modifiers == modifiers {
+            refreshDoublePressMonitoring()
+            return true
+        }
+        guard let keyCode = UInt32(exactly: key), !MacMenuShortcut.systemReserves(key: key, modifiers: modifiers)
+        else { return shortcutConflict() }
+        let identifier = EventHotKeyID(signature: Self.hotKeySignature, id: hotKeyID == 1 ? 2 : 1)
         var replacement: EventHotKeyRef?
-        let result = RegisterEventHotKey(keyCode, modifierFlags, identifier, GetApplicationEventTarget(), 0, &replacement)
-        guard result == noErr else {
-            model?.showMacFeedback(ClipRelayPreferences.localized("Menu shortcut is unavailable"), at: "settings.shortcut")
-            return false
+        if modifiers == MacMenuShortcut.doublePress {
+            let result = RegisterEventHotKey(keyCode, 0, identifier, GetApplicationEventTarget(),
+                                             UInt32(kEventHotKeyExclusive), &replacement)
+            if result == eventHotKeyExistsErr { return shortcutConflict() }
+            if let probe = replacement { UnregisterEventHotKey(probe) }
+            replacement = nil
+        } else {
+            installShortcutHandler()
+            guard handler != nil, let flags = UInt32(exactly: modifiers) else { return shortcutConflict() }
+            let result = RegisterEventHotKey(keyCode, flags, identifier, GetApplicationEventTarget(),
+                                             UInt32(kEventHotKeyExclusive), &replacement)
+            guard result == noErr, replacement != nil else { return shortcutConflict() }
         }
         if let hotKey { UnregisterEventHotKey(hotKey) }
         hotKey = replacement
+        hotKeyID = replacement == nil ? 0 : identifier.id
         registeredShortcut = (key, modifiers)
         model?.shortcutAvailable = true
+        if modifiers == MacMenuShortcut.doublePress {
+            doublePressMonitor.onTrigger = { [weak self] in
+                guard let self, self.onRecordingShortcut == nil else { return }
+                Task { @MainActor in
+                    guard self.onRecordingShortcut == nil,
+                          self.registeredShortcut?.key == key,
+                          self.registeredShortcut?.modifiers == MacMenuShortcut.doublePress else { return }
+                    self.toggle(fromShortcut: true)
+                }
+            }
+            refreshDoublePressMonitoring()
+        } else {
+            doublePressMonitor.stop()
+            model?.doublePressNeedsPermission = false
+        }
         return true
     }
 
+    func refreshDoublePressMonitoring() {
+        guard let shortcut = registeredShortcut, shortcut.modifiers == MacMenuShortcut.doublePress else { return }
+        let needsPermission = !doublePressMonitor.start(key: shortcut.key)
+        if model?.doublePressNeedsPermission != needsPermission { model?.doublePressNeedsPermission = needsPermission }
+    }
+
+    private func shortcutConflict() -> Bool {
+        model?.showMacFeedback(ClipRelayPreferences.localized("Shortcut is already in use. Free it or choose another shortcut."),
+                               at: "settings.shortcut")
+        return false
+    }
+
     isolated deinit {
+        stopWatchingOutsideClicks()
         if let hotKey { UnregisterEventHotKey(hotKey) }
         if let handler { RemoveEventHandler(handler) }
     }
@@ -399,21 +534,25 @@ private struct MacMenuRowStyle: ButtonStyle {
         NSApp.activate()
     }
 
-    private func toggle() {
+    private func toggle(fromShortcut: Bool = false) {
         if popover.isShown || panel != nil {
             close()
             return
         }
         guard let model else { return }
         let content = MenuContent(model: model, openMain: showMain, openPrivacy: { [weak self] in self?.showWorkspace(on: .privacy) },
-                                  close: close, showCopyConfirmation: showCopied)
+                                  close: close, showCopyConfirmation: showCopied, openedByShortcut: fromShortcut)
             .modifier(MacAppearance())
-        if let status, status.isVisible, let button = status.button, button.window?.isVisible == true {
+        if !fromShortcut, let status, status.isVisible, let button = status.button, button.window?.isVisible == true {
             popover.contentViewController = NSHostingController(rootView: content)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        } else if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
+        } else if let screen = statusButton?.window?.screen
+            ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
             let frame = screen.visibleFrame
-            let rect = NSRect(x: frame.maxX - 386, y: frame.maxY - 580, width: 374, height: 568)
+            let anchor = statusButtonFrame
+            let x = min(max(frame.minX, (anchor?.midX ?? frame.maxX - 199) - 187), frame.maxX - 374)
+            let y = max(frame.minY, min(frame.maxY, anchor?.minY ?? frame.maxY - 12) - 568)
+            let rect = NSRect(x: x, y: y, width: 374, height: 568)
             let floating = MacMenuPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             floating.level = .popUpMenu
             floating.hasShadow = true
@@ -421,17 +560,53 @@ private struct MacMenuRowStyle: ButtonStyle {
             floating.backgroundColor = .clear
             floating.delegate = self
             floating.contentViewController = NSHostingController(rootView: content.clipShape(RoundedRectangle(cornerRadius: 20)))
-            floating.makeKeyAndOrderFront(nil)
             panel = floating
+            floating.makeKeyAndOrderFront(nil)
         }
+        if popover.isShown || panel != nil { watchOutsideClicks() }
     }
 
     private func close() {
+        stopWatchingOutsideClicks()
         popover.close()
         let floating = panel
         panel = nil
         floating?.close()
     }
+
+    private var statusButton: NSStatusBarButton? { status?.isVisible == true ? status?.button : nil }
+
+    private var statusButtonFrame: NSRect? {
+        guard let button = statusButton, let window = button.window, window.isVisible else { return nil }
+        return window.convertToScreen(button.convert(button.bounds, to: nil))
+    }
+
+    private func watchOutsideClicks() {
+        stopWatchingOutsideClicks()
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
+            let location = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+            self?.closeIfOutside(location)
+            return event
+        }
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closeIfOutside(NSEvent.mouseLocation) }
+        }
+    }
+
+    private func closeIfOutside(_ location: NSPoint) {
+        let menu = panel ?? (popover.isShown ? popover.contentViewController?.view.window : nil)
+        if menu?.frame.contains(location) != true, statusButtonFrame?.contains(location) != true { close() }
+    }
+
+    private func stopWatchingOutsideClicks() {
+        if let localClickMonitor { NSEvent.removeMonitor(localClickMonitor) }
+        if let globalClickMonitor { NSEvent.removeMonitor(globalClickMonitor) }
+        localClickMonitor = nil
+        globalClickMonitor = nil
+    }
+
+    func popoverDidClose(_ notification: Notification) { stopWatchingOutsideClicks() }
 
     private func showCopied() {
         let statusButton = status?.isVisible == true ? status?.button : nil
@@ -510,6 +685,9 @@ struct MacWorkspaceWindow: View {
                 applyPreferences()
             }
             .onChange(of: [showMenuBarIcon ? 1 : 0, showDockIcon ? 1 : 0, shortcutKey, shortcutModifiers]) {
+                applyPreferences()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 applyPreferences()
             }
     }

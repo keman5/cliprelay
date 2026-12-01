@@ -43,9 +43,11 @@ enum MacViewCheck {
         defer { UnregisterEventHotKey(occupied) }
         guard shortcuts.registerShortcut(key: kVK_F19, modifiers: flags),
               !shortcuts.registerShortcut(key: kVK_F18, modifiers: flags),
+              !shortcuts.registerShortcut(key: kVK_Tab, modifiers: cmdKey),
+              shortcuts.registerShortcut(key: kVK_F20, modifiers: flags),
               shortcuts.registerShortcut(key: kVK_F19, modifiers: flags)
         else { throw RelayFailure.invalid }
-        print("PASS conflicting shortcut rejected while previous shortcut remains registered")
+        print("PASS conflicting shortcut rejected and an available shortcut replaces the previous one")
         try checkDockVisibility(application, shortcuts: shortcuts, modifiers: flags)
         try checkSettings(in: root.appendingPathComponent("settings"))
         let size = NSSize(width: 980, height: 600)
@@ -53,8 +55,11 @@ enum MacViewCheck {
                               styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         defer { window.close() }
+        try checkMenuImage(in: root.appendingPathComponent("menu-image"), window: window)
         try checkCopyToastPlacement(model, in: window)
         try checkOperationNoticeLayout(model, in: window)
+        try checkClipboardToast(model, in: window)
+        try checkMenuKeyboardAndToast(model)
         for page in MacWorkspace.Page.allCases {
             try render(MacWorkspace(model: model, initialPage: page), size: size, in: window, name: String(describing: page))
         }
@@ -71,7 +76,234 @@ enum MacViewCheck {
         }
         print("PASS hidden Mac workspace pages and menu layout")
         try checkWorkspaceFocus(model, size: size)
+        try checkShortcutRecorder(size: size)
         try checkDeleteShortcut(model, size: size)
+    }
+
+    @MainActor private static func checkMenuImage(in root: URL, window: NSWindow) throws {
+        let defaults = UserDefaults.standard
+        let oldArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        defaults.setVolatileDomain(oldArguments.merging([MacHistoryAuthentication.preference: false]) { _, new in new },
+                                   forName: UserDefaults.argumentDomain)
+        defer { defaults.setVolatileDomain(oldArguments, forName: UserDefaults.argumentDomain) }
+        let library = try Library(root)
+        let model = Model()
+        model.transfer = Exchange(library, try Identity(secret: Data(repeating: 19, count: 32), name: "QA"))
+        guard let fixture = CGContext(data: nil, width: 8, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { throw RelayFailure.invalid }
+        fixture.setFillColor(red: 1, green: 0, blue: 1, alpha: 1)
+        fixture.fill(CGRect(x: 0, y: 0, width: 8, height: 4))
+        guard let image = fixture.makeImage(),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        else { throw RelayFailure.invalid }
+        try library.save(Clip(name: "Preview.png", type: UTType.png.identifier, bytes: png), source: "QA")
+        model.reload()
+
+        let size = NSSize(width: 374, height: 568)
+        let host = NSHostingView(rootView: MenuContent(model: model))
+        window.setContentSize(size)
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        for _ in 0..<10 {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            host.layoutSubtreeIfNeeded()
+            guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { throw RelayFailure.invalid }
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let tileCenter = Int(33 * CGFloat(bitmap.pixelsWide) / size.width)
+            let hasImage = (0..<bitmap.pixelsHigh).contains { y in
+                guard let color = bitmap.colorAt(x: tileCenter, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+                return min(color.redComponent, color.blueComponent) - color.greenComponent > 0.5
+            }
+            if hasImage {
+                print("PASS menu history renders the stored image thumbnail")
+                return
+            }
+        }
+        print("FAIL menu history does not show the stored image thumbnail")
+        throw RelayFailure.invalid
+    }
+
+    @MainActor private static func checkClipboardToast(_ model: Model, in window: NSWindow) throws {
+        let size = NSSize(width: 860, height: 520)
+        let host = NSHostingView(rootView: MacHistory(model: model))
+        window.setContentSize(size)
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        defer { model.macClipboardToast.dismiss() }
+
+        func snapshot(_ rect: NSRect) throws -> Data {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            host.layoutSubtreeIfNeeded()
+            guard let image = host.bitmapImageRepForCachingDisplay(in: rect) else { throw RelayFailure.invalid }
+            host.cacheDisplay(in: rect, to: image)
+            guard let data = image.representation(using: .png, properties: [:]) else { throw RelayFailure.invalid }
+            return data
+        }
+        let bottom = host.isFlipped ? size.height : 0
+        let composer = NSRect(x: 0, y: host.isFlipped ? bottom - 36 : 0, width: 540, height: 36)
+        let aboveComposer = NSRect(x: 225, y: host.isFlipped ? bottom - 146 : 56, width: 310, height: 90)
+        let before = try (snapshot(composer), snapshot(aboveComposer))
+        model.macClipboardToast.show("Saved 0 items\n\nExample.txt — Invalid data")
+        let composerStable = try snapshot(composer) == before.0
+        let toastVisible = try snapshot(aboveComposer) != before.1
+        guard composerStable, toastVisible else {
+            print("FAIL clipboard toast layout (composer stable: \(composerStable), toast visible: \(toastVisible))")
+            throw RelayFailure.invalid
+        }
+
+        let state = MacClipboardToastState(duration: .milliseconds(200))
+        let pointer = UUID()
+        state.show("First report")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        state.setHovered(true, by: pointer)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.30))
+        guard state.message == "First report" else { throw RelayFailure.invalid }
+        state.show("New report")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.30))
+        guard state.message == "New report" else { throw RelayFailure.invalid }
+        state.setHovered(false, by: pointer)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.35))
+        guard state.message == nil else { throw RelayFailure.invalid }
+        print("PASS clipboard toast floats above the composer and pauses dismissal while hovered")
+    }
+
+    @MainActor private static func checkShortcutRecorder(size: NSSize) throws {
+        let window = HiddenFocusWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: size),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let recorder = MacShortcutRecorder.CaptureView()
+        window.contentView = NSView(frame: NSRect(origin: .zero, size: size))
+        window.contentView?.addSubview(recorder)
+        var recorded: (Int, Int)?
+        recorder.cancel = { [weak recorder] in recorder?.setRecording(false) }
+        recorder.record = { [weak recorder] key, flags in
+            recorded = (key, flags)
+            recorder?.setRecording(false)
+        }
+
+        var timestamp: TimeInterval = 0
+        func press(_ character: String, key: Int, modifiers: NSEvent.ModifierFlags = [],
+                   type: NSEvent.EventType = .keyDown) throws {
+            timestamp += 0.06
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
+                timestamp: timestamp, windowNumber: window.windowNumber, context: nil, characters: character,
+                charactersIgnoringModifiers: character, isARepeat: false, keyCode: UInt16(key)) else {
+                throw RelayFailure.invalid
+            }
+            NSApp.sendEvent(event)
+        }
+
+        recorder.setRecording(true)
+        guard window.firstResponder === recorder else { throw RelayFailure.invalid }
+        try press("r", key: kVK_ANSI_R)
+        guard recorded == nil else { throw RelayFailure.invalid }
+        try press("r", key: kVK_ANSI_R, modifiers: [.command, .shift])
+        guard recorded?.0 == kVK_ANSI_R, recorded?.1 == cmdKey | shiftKey,
+              window.firstResponder !== recorder else {
+            print("FAIL shortcut recorder should capture a command key equivalent")
+            throw RelayFailure.invalid
+        }
+        recorded = nil
+        recorder.setRecording(true)
+        try press("\u{1b}", key: kVK_Escape)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.9))
+        guard recorded == nil, window.firstResponder !== recorder, !window.isVisible else { throw RelayFailure.invalid }
+        for key in [kVK_Control, kVK_RightControl, kVK_ANSI_R, kVK_DownArrow, kVK_Escape] {
+            recorded = nil
+            recorder.setRecording(true)
+            for _ in 0..<2 {
+                if key == kVK_Control || key == kVK_RightControl {
+                    try press("", key: key, modifiers: .control, type: .flagsChanged)
+                    try press("", key: key, type: .flagsChanged)
+                } else {
+                    try press("", key: key)
+                    try press("", key: key, type: .keyUp)
+                }
+            }
+            guard recorded?.0 == key, recorded?.1 == MacMenuShortcut.doublePress else {
+                print("FAIL shortcut recorder did not capture double press for \(key)")
+                throw RelayFailure.invalid
+            }
+        }
+        print("PASS shortcut recorder captures combinations, left/right Control and other double-press keys, and Escape can cancel")
+    }
+
+    @MainActor private static func checkMenuKeyboardAndToast(_ model: Model) throws {
+        let defaults = UserDefaults.standard
+        let oldArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        defaults.setVolatileDomain(oldArguments.merging([MacHistoryAuthentication.preference: false]) { _, new in new },
+                                   forName: UserDefaults.argumentDomain)
+        defer { defaults.setVolatileDomain(oldArguments, forName: UserDefaults.argumentDomain) }
+        let size = NSSize(width: 374, height: 568)
+        let window = HiddenFocusWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: size),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        guard model.macHistoryRows.count >= 2 else { throw RelayFailure.invalid }
+        let rows = model.macHistoryRows.sorted { $0.historyRank > $1.historyRank }
+        var copied: [String] = []
+        var confirmations = 0
+        var closed = false
+        let host = NSHostingView(rootView: MenuContent(model: model, close: { closed = true }, showCopyConfirmation: { confirmations += 1 },
+                                                       openedByShortcut: true, copyItem: { copied.append($0.id); return true }))
+        window.setContentSize(size)
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+        window.makeFirstResponder(window)
+        func press(_ key: Int, characters: String = "", modifiers: NSEvent.ModifierFlags = []) throws {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(key)) else {
+                throw RelayFailure.invalid
+            }
+            NSApp.sendEvent(event)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.06))
+        }
+        for key in [kVK_Return, kVK_DownArrow, kVK_Return, kVK_UpArrow, kVK_Return] { try press(key) }
+        guard copied == [rows[0].id, rows[1].id, rows[0].id], confirmations == 3 else {
+            print("FAIL menu keyboard opening, row movement or Return (\(copied.count) copies, \(confirmations) confirmations)")
+            throw RelayFailure.invalid
+        }
+        try press(kVK_ANSI_F, characters: "f", modifiers: .command)
+        guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else {
+            print("FAIL Command-F should focus menu search")
+            throw RelayFailure.invalid
+        }
+        try press(kVK_DownArrow)
+        try press(kVK_Return, characters: "\r")
+        guard copied.count == 3 else { throw RelayFailure.invalid }
+        try press(kVK_Escape, characters: "\u{1b}")
+        guard !closed, window.firstResponder === window else {
+            print("FAIL Escape should return from search to the menu list")
+            throw RelayFailure.invalid
+        }
+        for key in [kVK_DownArrow, kVK_Return, kVK_UpArrow, kVK_Return] { try press(key) }
+        guard copied.suffix(2) == [rows[1].id, rows[0].id], confirmations == 5 else {
+            print("FAIL menu arrow keys and Return should work after leaving search")
+            throw RelayFailure.invalid
+        }
+        func snapshot(_ rect: NSRect) throws -> Data {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.09))
+            host.layoutSubtreeIfNeeded()
+            guard let bitmap = host.bitmapImageRepForCachingDisplay(in: rect) else { throw RelayFailure.invalid }
+            host.cacheDisplay(in: rect, to: bitmap)
+            guard let bytes = bitmap.representation(using: .png, properties: [:]) else { throw RelayFailure.invalid }
+            return bytes
+        }
+        let composer = NSRect(x: 0, y: host.isFlipped ? size.height - 36 : 0, width: size.width, height: 36)
+        let list = NSRect(x: 55, y: host.isFlipped ? size.height - 145 : 56, width: 310, height: 89)
+        let before = try (snapshot(composer), snapshot(list))
+        defer { model.macClipboardToast.dismiss() }
+        model.macClipboardToast.show("Saved 0 items\n\nExample.txt — Invalid data")
+        guard try snapshot(composer) == before.0, try snapshot(list) != before.1 else {
+            print("FAIL menu toast should float above the composer")
+            throw RelayFailure.invalid
+        }
+        print("PASS menu Command-F focuses search, Escape returns to the list, and arrow keys and Return copy the selected row")
     }
 
     @MainActor private static func checkDockVisibility(_ application: NSApplication, shortcuts: MacMenuController,
