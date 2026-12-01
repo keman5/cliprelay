@@ -548,8 +548,7 @@ struct MacClipComposer: View {
             .help("Add to clipboard history")
             .contextMenu {
                 Button("Add from system clipboard") {
-                    do { save(try clipboardClips(in: .general)) }
-                    catch { report(error) }
+                    Self.pasteClipboard(.general, into: model)
                 }
                 Button("Import file") { importing = true }
             }
@@ -563,8 +562,8 @@ struct MacClipComposer: View {
                 for url in try result.get() {
                     batch.read(url.lastPathComponent) { try fileClip(url) }
                 }
-                save(batch)
-            } catch { report(error) }
+                Self.save(batch, to: model)
+            } catch { Self.report(error, to: model) }
         }
     }
 
@@ -573,26 +572,35 @@ struct MacClipComposer: View {
             let batch = try clipboardClips(in: pasteboard)
             pastedClips.append(contentsOf: batch.clips)
             if !batch.failures.isEmpty { model.macClipboardToast.show(batch.report("Added %lld items to the draft")) }
-        } catch { report(error) }
+        } catch { Self.report(error, to: model) }
     }
 
     private func add(_ text: String) {
         guard !text.isEmpty || !pastedClips.isEmpty else { return }
         let textClip: Clip? = text.isEmpty ? nil : .text(text)
-        let saved = save(MacClipBatch(clips: pastedClips + [textClip].compactMap { $0 }))
+        let saved = Self.save(MacClipBatch(clips: pastedClips + [textClip].compactMap { $0 }), to: model)
         let savedIDs = Set(saved.clips.map(\.id))
         pastedClips.removeAll { savedIDs.contains($0.id) }
         if let textClip, savedIDs.contains(textClip.id) { draft = "" }
     }
 
-    @discardableResult private func save(_ batch: MacClipBatch) -> MacClipBatch {
+    @discardableResult static func pasteClipboard(_ pasteboard: NSPasteboard, into model: Model) -> Bool {
+        do {
+            return !save(try clipboardClips(in: pasteboard), to: model).clips.isEmpty
+        } catch {
+            report(error, to: model)
+            return false
+        }
+    }
+
+    @discardableResult private static func save(_ batch: MacClipBatch, to model: Model) -> MacClipBatch {
         let saved = batch.save { try model.save([$0]) }
         if !saved.clips.isEmpty { model.reload() }
         if !saved.failures.isEmpty { model.macClipboardToast.show(saved.report("Saved %lld items")) }
         return saved
     }
 
-    private func report(_ error: Error) {
+    private static func report(_ error: Error, to model: Model) {
         let message = (error as? RelayFailure) == .unauthorized
             ? ClipRelayPreferences.localized("Private clipboard content was skipped")
             : error.localizedDescription

@@ -11,14 +11,14 @@ struct ClipAttachment {
         ByteCountFormatter.string(fromByteCount: Int64(byteCount), countStyle: .file)
     }
 
-    init(_ clip: Clip) {
+    init(_ clip: Clip, thumbnailLimit: Int = 144) {
         byteCount = clip.bytes.count
         symbol = Self.symbol(for: clip)
         if clip.kind == "Image", let image = CGImageSourceCreateWithData(clip.bytes as CFData, nil) {
             thumbnail = CGImageSourceCreateThumbnailAtIndex(image, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 144,
+                kCGImageSourceThumbnailMaxPixelSize: thumbnailLimit,
             ] as CFDictionary)
         } else {
             thumbnail = nil
@@ -27,10 +27,12 @@ struct ClipAttachment {
 
     private static let previewQueue = DispatchQueue(label: "cc.macseek.cliprelay.thumbnails", qos: .userInitiated)
 
-    static func load(_ id: String, from library: Library) async -> Self? {
+    static func load(_ id: String, from library: Library, thumbnailLimit: Int = 144) async -> Self? {
         await withCheckedContinuation { continuation in
             previewQueue.async {
-                let attachment = autoreleasepool { (try? library.clip(id)).map(Self.init) }
+                let attachment = autoreleasepool {
+                    (try? library.clip(id)).map { Self($0, thumbnailLimit: thumbnailLimit) }
+                }
                 continuation.resume(returning: attachment)
             }
         }

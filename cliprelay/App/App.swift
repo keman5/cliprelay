@@ -605,9 +605,18 @@ import Network
         } catch {if !quietly {report(error.localizedDescription)}}
     }
 }
+#if os(macOS)
+@MainActor private final class MacAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+}
+#endif
+
 struct ClipRelayApp:App {
     @StateObject private var model=Model()
     #if os(macOS)
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
     @StateObject private var menu = MacMenuController()
     #endif
     init(){

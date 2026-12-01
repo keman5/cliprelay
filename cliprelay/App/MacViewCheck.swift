@@ -49,6 +49,7 @@ enum MacViewCheck {
         else { throw RelayFailure.invalid }
         print("PASS conflicting shortcut rejected and an available shortcut replaces the previous one")
         try checkDockVisibility(application, shortcuts: shortcuts, modifiers: flags)
+        try checkMenuWorkspaceRouting(model)
         try checkSettings(in: root.appendingPathComponent("settings"))
         let size = NSSize(width: 980, height: 600)
         let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: size),
@@ -60,6 +61,7 @@ enum MacViewCheck {
         try checkOperationNoticeLayout(model, in: window)
         try checkClipboardToast(model, in: window)
         try checkMenuKeyboardAndToast(model)
+        try checkMenuPaste(in: root.appendingPathComponent("menu-paste"))
         for page in MacWorkspace.Page.allCases {
             try render(MacWorkspace(model: model, initialPage: page), size: size, in: window, name: String(describing: page))
         }
@@ -89,15 +91,18 @@ enum MacViewCheck {
         let library = try Library(root)
         let model = Model()
         model.transfer = Exchange(library, try Identity(secret: Data(repeating: 19, count: 32), name: "QA"))
-        guard let fixture = CGContext(data: nil, width: 8, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+        guard let fixture = CGContext(data: nil, width: 1000, height: 500, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
         else { throw RelayFailure.invalid }
         fixture.setFillColor(red: 1, green: 0, blue: 1, alpha: 1)
-        fixture.fill(CGRect(x: 0, y: 0, width: 8, height: 4))
+        fixture.fill(CGRect(x: 0, y: 0, width: 1000, height: 500))
         guard let image = fixture.makeImage(),
               let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
         else { throw RelayFailure.invalid }
         try library.save(Clip(name: "Preview.png", type: UTType.png.identifier, bytes: png), source: "QA")
+        try library.save(.text("# Release notes\n\n**More text** beyond the compact row.\n\n" +
+                               String(repeating: "- More clipboard content with room to wrap across the preview.\n", count: 40)), source: "QA")
+        try library.save(.text("Text row"), source: "QA")
         model.reload()
 
         let size = NSSize(width: 374, height: 568)
@@ -117,11 +122,133 @@ enum MacViewCheck {
             }
             if hasImage {
                 print("PASS menu history renders the stored image thumbnail")
+                try checkMenuPreviewSelection(model, size: size)
+                try checkMenuImagePreview(image, in: window)
+                try checkMenuTextPreview(in: window)
                 return
             }
         }
         print("FAIL menu history does not show the stored image thumbnail")
         throw RelayFailure.invalid
+    }
+
+    @MainActor private static func checkMenuPreviewSelection(_ model: Model, size: NSSize) throws {
+        let window = HiddenFocusWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: size),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: MenuContent(model: model))
+        window.contentView = host
+        window.makeFirstResponder(window)
+
+        func preview(in view: NSView) -> MacMenuPreviewContent? {
+            if let anchor = view as? MacMenuPreviewAnchorView { return anchor.preview }
+            return view.subviews.lazy.compactMap { preview(in: $0) }.first
+        }
+        func press(_ key: Int) throws {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "",
+                charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(key))
+            else { throw RelayFailure.invalid }
+            NSApp.sendEvent(event)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            host.layoutSubtreeIfNeeded()
+        }
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        try press(kVK_DownArrow)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+        guard preview(in: host) == nil else { throw RelayFailure.invalid }
+        try press(kVK_DownArrow)
+        for _ in 0..<10 where preview(in: host) == nil {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            host.layoutSubtreeIfNeeded()
+        }
+        guard case let .text(text)? = preview(in: host),
+              String(text.characters).hasPrefix("Release notes\nMore text"),
+              String(text.characters).contains("• More clipboard")
+        else {
+            print("FAIL arrow-key selection should render Markdown beyond the row title")
+            throw RelayFailure.invalid
+        }
+        try press(kVK_DownArrow)
+        for _ in 0..<10 where preview(in: host)?.imageSize == nil {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            host.layoutSubtreeIfNeeded()
+        }
+        guard preview(in: host)?.imageSize?.width == 1000 else {
+            print("FAIL arrow-key selection should load a larger image preview")
+            throw RelayFailure.invalid
+        }
+        try press(kVK_UpArrow)
+        try press(kVK_UpArrow)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+        guard preview(in: host) == nil, !window.isVisible else { throw RelayFailure.invalid }
+        print("PASS arrow keys switch between Markdown and a larger image and clear the preview on a short row")
+    }
+
+    @MainActor private static func checkMenuImagePreview(_ image: CGImage, in window: NSWindow) throws {
+        let screen = CGRect(x: -1600, y: 30, width: 1600, height: 860)
+        let menu = CGRect(x: -1220, y: 280, width: 374, height: 568)
+        let nearRightEdge = menu.offsetBy(dx: 820, dy: 0)
+        let imageSize = CGSize(width: image.width, height: image.height)
+        guard let right = MacMenuPreviewPlacement(menu: menu, rowY: 820, visibleFrame: screen, imageSize: imageSize),
+              let left = MacMenuPreviewPlacement(menu: nearRightEdge, rowY: 68, visibleFrame: screen, imageSize: imageSize),
+              right.arrowOnLeft, !left.arrowOnLeft,
+              right.frame.width == 684, left.frame.width == right.frame.width,
+              right.frame.height < right.frame.width,
+              right.frame.minX >= menu.maxX, left.frame.maxX <= nearRightEdge.minX,
+              screen.contains(right.frame), screen.contains(left.frame),
+              abs(right.frame.maxY - right.arrowY - 820) < 1,
+              abs(left.frame.maxY - left.arrowY - 68) < 1
+        else { throw RelayFailure.invalid }
+        let narrowScreen = CGRect(x: 0, y: 0, width: 760, height: 640)
+        let centeredMenu = CGRect(x: 230, y: 45, width: 374, height: 568)
+        guard let compact = MacMenuPreviewPlacement(menu: centeredMenu, rowY: 350, visibleFrame: narrowScreen, imageSize: imageSize),
+              !compact.arrowOnLeft, compact.frame.width < right.frame.width,
+              narrowScreen.contains(compact.frame)
+        else { throw RelayFailure.invalid }
+        try render(MacMenuPreviewBubble(content: .image(image), position: right, scheme: .dark),
+                   size: right.frame.size, in: window, name: "menu-image-right")
+        try render(MacMenuPreviewBubble(content: .image(image), position: left, scheme: .light),
+                   size: left.frame.size, in: window, name: "menu-image-left")
+        print("PASS menu image preview prefers the right, flips left, and fits the visible display")
+    }
+
+    @MainActor private static func checkMenuTextPreview(in window: NSWindow) throws {
+        func preview(_ clip: Clip, width: CGFloat = 240) -> AttributedString? {
+            let row = Summary(id: clip.id.uuidString, name: clip.name, kind: clip.kind, source: "QA", pinned: false, type: clip.type)
+            guard case let .text(text)? = MacMenuPreviewText.content(for: clip, row: row, titleWidth: width,
+                                                                    maskSensitive: true, maskCodes: true, tint: .blue)
+            else { return nil }
+            return text
+        }
+        let plain = Clip.text("An ordinary string under eighty characters that is too wide for the row.")
+        let sensitive = Clip.text(String(repeating: "Prefix ", count: 15) + " password: secret")
+        let html = Clip(name: "HTML", type: UTType.html.identifier, bytes: Data("<h1>HTML title</h1><p><strong>Bold</strong> content</p>".utf8))
+        let rtf = Clip(name: "RTF", type: UTType.rtf.identifier, bytes: Data(#"{\rtf1\ansi \b Rich text\b0  body}"#.utf8))
+        let markdown = Clip(name: "note.md", type: UTType.plainText.identifier, bytes: Data("# File heading\n\n**Bold**".utf8), isFile: true)
+        let long = Clip.text("Important clipboard text\n" + String(repeating: "More text wraps across the card to show more of the original clipboard item.\n", count: 100))
+        let plainText = preview(plain, width: 90).map { String($0.characters) }
+        let htmlText = preview(html).map { String($0.characters) }
+        let rtfText = preview(rtf).map { String($0.characters) }
+        let markdownText = preview(markdown).map { String($0.characters) }
+        guard preview(.text("Short")) == nil, preview(sensitive) == nil,
+              plain.name == plain.text, plainText == plain.text, preview(plain, width: 1000) == nil,
+              htmlText?.hasPrefix("HTML title") == true, htmlText?.contains("Bold content") == true,
+              rtfText?.contains("Rich text body") == true,
+              markdownText == "File heading\nBold",
+              let text = preview(long), text.characters.last == "…",
+              let placement = MacMenuPreviewPlacement(menu: CGRect(x: 40, y: 100, width: 374, height: 568), rowY: 450,
+                                                       visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 900), imageSize: nil),
+              placement.frame.width == 564
+        else {
+            print("FAIL menu preview text formats, privacy, or truncation · HTML \(String(describing: htmlText)), RTF \(String(describing: rtfText)), Markdown \(String(describing: markdownText))")
+            throw RelayFailure.invalid
+        }
+        try render(MacMenuPreviewBubble(content: .text(text), position: placement, scheme: .dark),
+                   size: placement.frame.size, in: window, name: "menu-text")
+        print("PASS menu preview renders text, Markdown, HTML, and RTF and respects privacy")
     }
 
     @MainActor private static func checkClipboardToast(_ model: Model, in window: NSWindow) throws {
@@ -316,6 +443,31 @@ enum MacViewCheck {
         print("PASS Dock visibility switches without activating the app")
     }
 
+    @MainActor private static func checkMenuWorkspaceRouting(_ model: Model) throws {
+        final class WorkspaceWindow: NSWindow {
+            var presented = false
+            override var isVisible: Bool { true }
+            override func makeKeyAndOrderFront(_ sender: Any?) { presented = true }
+        }
+
+        let menu = MacMenuController()
+        var openedPages: [MacWorkspace.Page?] = []
+        menu.configure(model: model) { [weak menu] in openedPages.append(menu?.requestedPage) }
+        menu.showWorkspace(on: .privacy)
+        guard openedPages.isEmpty else { throw RelayFailure.invalid }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        guard openedPages == [.privacy] else { throw RelayFailure.invalid }
+
+        let window = WorkspaceWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        menu.workspaceWindow = window
+        menu.showWorkspace(on: nil)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        guard window.presented, menu.requestedPage == nil, openedPages == [.privacy], !NSApp.isActive
+        else { throw RelayFailure.invalid }
+        print("PASS menu routes Excluded apps to Privacy & Security and reuses an open workspace")
+    }
+
     private static func checkLongHistorySearch(in root: URL) throws {
         let library = try Library(root)
         let prefix = String(repeating: "Lorem ipsum mixed English and 中文测试文字. ", count: 1_200)
@@ -389,6 +541,58 @@ enum MacViewCheck {
             }
         }
         print("PASS Mac detail preview keeps its width and scroll position during pointer movement and history refresh")
+    }
+
+    @MainActor private static func checkMenuPaste(in root: URL) throws {
+        let defaults = UserDefaults.standard
+        let oldArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        defaults.setVolatileDomain(oldArguments.merging([MacHistoryAuthentication.preference: false]) { _, new in new },
+                                   forName: UserDefaults.argumentDomain)
+        defer { defaults.setVolatileDomain(oldArguments, forName: UserDefaults.argumentDomain) }
+        let model = Model()
+        let library = try Library(root)
+        model.transfer = Exchange(library, try Identity(secret: Data(repeating: 21, count: 32), name: "QA"))
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        let size = NSSize(width: 374, height: 568)
+        let window = HiddenFocusWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: size),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: MenuContent(model: model, pasteboard: pasteboard))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+
+        func press(_ character: String, key: Int, modifiers: NSEvent.ModifierFlags = .command) throws {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: character,
+                charactersIgnoringModifiers: character, isARepeat: false, keyCode: UInt16(key))
+            else { throw RelayFailure.invalid }
+            NSApp.sendEvent(event)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.06))
+        }
+
+        let text = "Pasted from the menu"
+        guard window.makeFirstResponder(window), pasteboard.setString(text, forType: .string) else {
+            throw RelayFailure.invalid
+        }
+        try press("v", key: kVK_ANSI_V)
+        guard model.macHistoryRows.first?.name == text, window.firstResponder === window else {
+            print("FAIL Command-V should add an item directly to the menu history without focusing a control")
+            throw RelayFailure.invalid
+        }
+        pasteboard.clearContents()
+        guard pasteboard.setString("Search-only paste", forType: .string) else { throw RelayFailure.invalid }
+        try press("f", key: kVK_ANSI_F)
+        guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { throw RelayFailure.invalid }
+        try press("v", key: kVK_ANSI_V)
+        guard try library.macHistory().map(\.name) == [text], window.firstResponder === editor, !window.isVisible else {
+            print("FAIL Command-V should leave history alone while menu search is focused")
+            throw RelayFailure.invalid
+        }
+        print("PASS menu Command-V adds to history only outside text editing")
     }
 
     @MainActor private static func checkComposerPaste(in root: URL) throws {

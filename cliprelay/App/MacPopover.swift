@@ -31,6 +31,7 @@ struct MenuContent: View {
     var showCopyConfirmation: () -> Void = {}
     var openedByShortcut = false
     var copyItem: ((Summary) -> Bool)? = nil
+    var pasteboard: NSPasteboard = .general
     @State private var kind: MacClipKind?
     @State private var pinnedOnly = false
     @State private var search = MacHistorySearch()
@@ -38,6 +39,7 @@ struct MenuContent: View {
     @State private var pairing = false
     @State private var selectedID: String?
     @State private var keyboardSelection: String?
+    @State private var pasteScrollRequest = 0
     @State private var historyVisible = false
     @State private var session = MacHistorySession()
     @FocusState private var searching: Bool
@@ -167,6 +169,9 @@ struct MenuContent: View {
                     .onChange(of: highlighted) { _, id in
                         if let id { reader.scrollTo(id) }
                     }
+                    .onChange(of: pasteScrollRequest) {
+                        if let id = rows.first?.id { reader.scrollTo(id, anchor: .top) }
+                    }
                     .macClipboardToast(model.macClipboardToast)
             }
             MacClipComposer(model: model, compact: true)
@@ -174,7 +179,11 @@ struct MenuContent: View {
     }
 
     private func historyRows(_ rows: [Summary], highlighted: String?) -> some View {
-        ScrollView {
+        let preview = rows.first {
+            $0.id == highlighted && !searching && MacMenuPreviewText.supports($0) &&
+            !MacHistoryPrivacy.isMasked($0.name, sensitive: maskSensitive, codes: maskCodes, forDetail: false)
+        }
+        return ScrollView {
             if rows.isEmpty && (search.query.isEmpty || matches?.request.query == search.query) {
                 Text(search.query.isEmpty && !pinnedOnly && kind == nil ? "No clipboard history" : "No matching items")
                     .font(.system(size: 13))
@@ -189,7 +198,7 @@ struct MenuContent: View {
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { row in
                         VStack(spacing: 0) {
-                            Button { copyAndClose(row) } label: { label(for: row) }
+                            Button { copyAndClose(row) } label: { label(for: row, previewing: row.id == preview?.id) }
                                 .buttonStyle(MacMenuRowStyle())
                                 .background(row.id == highlighted ? palette.accentSoft : .clear)
                                 .accessibilityAddTraits(row.id == highlighted ? .isSelected : [])
@@ -202,6 +211,9 @@ struct MenuContent: View {
                                         MacSendClip(model: model, id: row.id, feedbackTarget: "menu.row.\(row.id)")
                                     }
                                 }
+                                .transformAnchorPreference(key: MacMenuPreviewAnchors.self, value: .bounds) { value, anchor in
+                                    if row.id == preview?.id { value.row = anchor }
+                                }
                             Rectangle().fill(palette.divider).frame(height: 1)
                         }
                         .id(row.id)
@@ -210,6 +222,21 @@ struct MenuContent: View {
             }
         }
         .scrollIndicators(.never)
+        .overlayPreferenceValue(MacMenuPreviewAnchors.self) { anchors in
+            if let preview, let anchor = anchors.row, let library = model.library {
+                GeometryReader { geometry in
+                    let visibleRow = geometry[anchor].intersection(CGRect(origin: .zero, size: geometry.size))
+                    if !visibleRow.isEmpty {
+                        MacMenuPreview(summary: preview, library: library, row: visibleRow,
+                                       titleWidth: anchors.title.map { geometry[$0].width } ?? 0,
+                                       scheme: scheme, maskSensitive: maskSensitive, maskCodes: maskCodes)
+                            .id(preview.id)
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
     }
 
     private var connectionBar: some View {
@@ -270,13 +297,23 @@ struct MenuContent: View {
     private func handleHistoryKey(_ event: NSEvent, window: NSWindow) -> Bool {
         guard historyVisible, !pairing, selectedID == nil else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let editor = window.firstResponder as? NSTextView
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
             keyboardNavigation = false
             searching = true
             return true
         }
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
+            guard !searching, editor?.isEditable != true else { return false }
+            if !event.isARepeat, MacClipComposer.pasteClipboard(pasteboard, into: model) {
+                search.query = ""
+                pinnedOnly = false
+                kind = nil
+                pasteScrollRequest += 1
+            }
+            return true
+        }
         guard modifiers.isEmpty else { return false }
-        let editor = window.firstResponder as? NSTextView
         if searching {
             guard event.keyCode == kVK_Escape, editor?.hasMarkedText() != true else { return false }
             let rows = records
@@ -330,14 +367,17 @@ struct MenuContent: View {
         }
     }
 
-    private func label(for row: Summary) -> some View {
+    private func label(for row: Summary, previewing: Bool) -> some View {
         let masked = MacHistoryPrivacy.isMasked(row.name, sensitive: maskSensitive, codes: maskCodes, forDetail: false)
         return HStack(spacing: 9) {
             MacClipTile(row: row, imageLibrary: masked ? nil : model.library)
             Text(masked ? "••••••••" : row.name)
-                .font(.system(size: row.macKind == .code ? 12 : 13, design: row.macKind == .code ? .monospaced : .default))
+                .font(MacMenuPreviewText.titleFont(for: row))
                 .lineLimit(1)
-            Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .anchorPreference(key: MacMenuPreviewAnchors.self, value: .bounds) {
+                    MacMenuPreviewAnchors(title: previewing ? $0 : nil)
+                }
             MacClipStatus(row: row)
             if let date = row.macDisplayDate {
                 Text(date, format: .relative(presentation: .named, unitsStyle: .abbreviated))
@@ -395,6 +435,7 @@ private struct MacMenuRowStyle: ButtonStyle {
     private var handler: EventHandlerRef?
     private var model: Model?
     private var openMain: () -> Void = {}
+    weak var workspaceWindow: NSWindow?
 
     func configure(model: Model, openMain: @escaping () -> Void) {
         self.model = model
@@ -407,7 +448,7 @@ private struct MacMenuRowStyle: ButtonStyle {
         item.button?.action = #selector(statusPressed)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         status = item
-        popover.behavior = .transient
+        popover.behavior = .applicationDefined
         popover.animates = false
         popover.delegate = self
     }
@@ -527,11 +568,22 @@ private struct MacMenuRowStyle: ButtonStyle {
         showWorkspace(on: nil)
     }
 
-    private func showWorkspace(on page: MacWorkspace.Page?) {
-        close()
-        requestedPage = page
-        openMain()
-        NSApp.activate()
+    func showWorkspace(on page: MacWorkspace.Page?) {
+        // Let AppKit finish dispatching the menu action before closing its host.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.close()
+                self.requestedPage = page
+                NSApp.activate()
+                if let window = self.workspaceWindow, window.isVisible || window.isMiniaturized {
+                    if window.isMiniaturized { window.deminiaturize(nil) }
+                    window.makeKeyAndOrderFront(nil)
+                } else {
+                    self.openMain()
+                }
+            }
+        }
     }
 
     private func toggle(fromShortcut: Bool = false) {
@@ -585,6 +637,8 @@ private struct MacMenuRowStyle: ButtonStyle {
         stopWatchingOutsideClicks()
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
+            // A native submenu can extend outside the popover.
+            guard RunLoop.current.currentMode != .eventTracking else { return event }
             let location = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
             self?.closeIfOutside(location)
             return event
@@ -606,7 +660,10 @@ private struct MacMenuRowStyle: ButtonStyle {
         globalClickMonitor = nil
     }
 
-    func popoverDidClose(_ notification: Notification) { stopWatchingOutsideClicks() }
+    func popoverDidClose(_ notification: Notification) {
+        stopWatchingOutsideClicks()
+        popover.contentViewController = nil
+    }
 
     private func showCopied() {
         let statusButton = status?.isVisible == true ? status?.button : nil
@@ -640,7 +697,13 @@ private struct MacMenuRowStyle: ButtonStyle {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if let window = notification.object as? NSWindow, window === panel { close() }
+        guard let window = notification.object as? NSWindow, window === panel else { return }
+        RunLoop.main.perform(inModes: [.default]) { [weak self, weak window] in
+            MainActor.assumeIsolated {
+                guard let self, let window, window === self.panel, !window.isKeyWindow else { return }
+                self.close()
+            }
+        }
     }
 }
 
@@ -679,6 +742,7 @@ struct MacWorkspaceWindow: View {
     var body: some View {
         MacWorkspace(model: model, requestedPage: $menu.requestedPage)
             .modifier(MacAppearance())
+            .background(MacWorkspaceWindowReference(menu: menu))
             .onAppear {
                 let open = openWindow
                 menu.configure(model: model) { open(id: "history") }
@@ -695,6 +759,30 @@ struct MacWorkspaceWindow: View {
     private func applyPreferences() {
         menu.preferences(menuBarVisible: showMenuBarIcon, dockVisible: showDockIcon,
                          key: shortcutKey, modifiers: shortcutModifiers)
+    }
+}
+
+private struct MacWorkspaceWindowReference: NSViewRepresentable {
+    let menu: MacMenuController
+
+    func makeNSView(context: Context) -> WindowView { WindowView(menu: menu) }
+
+    func updateNSView(_ view: WindowView, context: Context) {}
+
+    final class WindowView: NSView {
+        private weak var menuController: MacMenuController?
+
+        init(menu: MacMenuController) {
+            menuController = menu
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { menuController?.workspaceWindow = window }
+        }
     }
 }
 #endif
