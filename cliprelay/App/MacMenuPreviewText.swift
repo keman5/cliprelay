@@ -21,13 +21,14 @@ enum MacMenuPreviewText {
     }
 
     static func content(for clip: Clip, row: Summary, titleWidth: CGFloat,
-                        maskSensitive: Bool, maskCodes: Bool, tint: Color) -> MacMenuPreviewContent? {
+                        maskSensitive: Bool, maskCodes: Bool, tint: Color,
+                        includeUntruncatedText: Bool = false) -> MacMenuPreviewContent? {
         let type = UTType(clip.type)
         let isFile = clip.isFile == true || row.kind == "File"
         let ext = isFile ? (clip.name as NSString).pathExtension.lowercased() : ""
         let isRTF = type?.conforms(to: .rtf) == true || ext == "rtf"
         let isHTML = type?.conforms(to: .html) == true || ["html", "htm"].contains(ext)
-        if let plain = clip.text, !isFile, plain == row.name, !titleOverflows(row, width: titleWidth) {
+        if !includeUntruncatedText, let plain = clip.text, !isFile, plain == row.name, !titleOverflows(row, width: titleWidth) {
             return nil
         }
 
@@ -39,8 +40,7 @@ enum MacMenuPreviewText {
             if isRTF, let rich = NSAttributedString(rtf: clip.bytes, documentAttributes: nil) {
                 return mayShow(rich.string) ? .text(limited(rtf(rich))) : nil
             }
-            if isHTML, let document = try? XMLDocument(data: clip.bytes, options: [.documentTidyHTML, .nodeLoadExternalEntitiesNever]),
-               let body = document.rootElement()?.elements(forName: "body").first {
+            if isHTML, let body = htmlBody(clip.bytes) {
                 let rich = htmlText(body, tint: tint)
                 return mayShow(String(rich.characters)) ? .text(limited(rich)) : nil
             }
@@ -153,6 +153,15 @@ enum MacMenuPreviewText {
         }
         if range.length < text.length { result.append(AttributedString("…")) }
         return result
+    }
+
+    private static func htmlBody(_ bytes: Data) -> XMLElement? {
+        let options: XMLNode.Options = [.documentTidyHTML, .nodeLoadExternalEntitiesNever]
+        // Clipboard fragments can omit a charset. The string initializer preserves decoded UTF-8.
+        let document = String(data: bytes, encoding: .utf8).flatMap {
+            try? XMLDocument(xmlString: $0, options: options)
+        } ?? (try? XMLDocument(data: bytes, options: options))
+        return document?.rootElement()?.elements(forName: "body").first
     }
 
     private static func htmlText(_ node: XMLNode, tint: Color) -> AttributedString {

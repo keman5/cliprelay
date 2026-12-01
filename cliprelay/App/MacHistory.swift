@@ -399,6 +399,7 @@ struct MacHistory: View {
 struct MacClipTile: View {
     let row: Summary
     var imageLibrary: Library? = nil
+    var compact = false
     @State private var preview: (id: String, image: CGImage)?
 
     private var previewID: String? { row.macKind == .image && imageLibrary != nil ? row.id : nil }
@@ -417,9 +418,9 @@ struct MacClipTile: View {
                     .padding(.horizontal, 3)
             }
         }
-        .frame(width: 42, height: 34)
+        .frame(width: compact ? 38 : 42, height: compact ? 28 : 34)
         .background(kind.color.opacity(0.14))
-        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .clipShape(RoundedRectangle(cornerRadius: compact ? 7 : 9))
         .task(id: previewID) {
             guard let id = previewID, let imageLibrary, preview?.id != id else { return }
             guard let image = await ClipAttachment.load(id, from: imageLibrary)?.thumbnail, !Task.isCancelled else { return }
@@ -487,6 +488,7 @@ struct MacClipComposer: View {
     @State private var importing = false
     private var palette: MacPalette { MacPalette(scheme) }
     private var hasContent: Bool { !draft.isEmpty || !pastedClips.isEmpty }
+    private var controlHeight: CGFloat { compact ? 30 : 38 }
 
     var body: some View {
         composer
@@ -529,8 +531,8 @@ struct MacClipComposer: View {
                         }
                     }
             }
-            .padding(.horizontal, 11).padding(.vertical, 7)
-            .frame(minHeight: 38)
+            .padding(.horizontal, 11).padding(.vertical, compact ? 4 : 7)
+            .frame(minHeight: controlHeight)
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 11))
             .overlay {
                 RoundedRectangle(cornerRadius: 11).strokeBorder(focused ? palette.accent : palette.line)
@@ -538,7 +540,7 @@ struct MacClipComposer: View {
             }
             Button { add(draft) } label: {
                 Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white).frame(width: 38, height: 38)
+                    .foregroundStyle(.white).frame(width: controlHeight, height: controlHeight)
                     .background(palette.accent, in: RoundedRectangle(cornerRadius: 10))
             }
             .buttonStyle(.plain)
@@ -554,7 +556,7 @@ struct MacClipComposer: View {
             }
         }
         .font(.system(size: 13))
-        .padding(.horizontal, compact ? 10 : 12).padding(.vertical, 10)
+        .padding(.horizontal, compact ? 10 : 12).padding(.vertical, compact ? 5 : 10)
         .background(palette.raised)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             do {

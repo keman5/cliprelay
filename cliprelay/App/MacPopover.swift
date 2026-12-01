@@ -24,6 +24,8 @@ enum MacMenuShortcut {
 }
 
 struct MenuContent: View {
+    static let size = CGSize(width: 374, height: 568)
+
     @ObservedObject var model: Model
     var openMain: () -> Void = {}
     var openPrivacy: () -> Void = {}
@@ -32,13 +34,16 @@ struct MenuContent: View {
     var openedByShortcut = false
     var copyItem: ((Summary) -> Bool)? = nil
     var pasteboard: NSPasteboard = .general
+    var height: CGFloat? = Self.size.height
     @State private var kind: MacClipKind?
     @State private var pinnedOnly = false
     @State private var search = MacHistorySearch()
     @State private var matches: (request: MacHistorySearch, rows: [Summary])?
     @State private var pairing = false
     @State private var selectedID: String?
-    @State private var keyboardSelection: String?
+    @State private var keyboardSelection: (id: String, scrollTarget: String?)?
+    @State private var hoveredID: String?
+    @State private var showsKeyboardPreview = true
     @State private var pasteScrollRequest = 0
     @State private var historyVisible = false
     @State private var session = MacHistorySession()
@@ -81,17 +86,25 @@ struct MenuContent: View {
                     else {
                         history
                             .onAppear { historyVisible = true }
-                            .onDisappear { historyVisible = false }
+                            .onDisappear {
+                                historyVisible = false
+                                hoveredID = nil
+                            }
                             .task(id: search) { [search] in await findMatches(for: search) }
                     }
                 }
             }
         }
-        .frame(width: 374, height: 568)
+        .frame(maxHeight: .infinity)
+        .frame(width: Self.size.width, height: height)
         .background(palette.surface)
         .foregroundStyle(palette.text)
         .focusEffectDisabled(!keyboardNavigation)
         .background(MacWorkspaceFocus(keyboardNavigation: $keyboardNavigation, handleKey: handleHistoryKey))
+        .background(MacMenuPointerExit {
+            hoveredID = nil
+            showsKeyboardPreview = false
+        })
         .macFeedbackOverlay(pairing ? nil : model.macFeedback)
         .onReceive(model.$macHistoryRows) {
             session.update($0)
@@ -167,20 +180,27 @@ struct MenuContent: View {
             ScrollViewReader { reader in
                 historyRows(rows, highlighted: highlighted)
                     .onChange(of: highlighted) { _, id in
-                        if let id { reader.scrollTo(id) }
+                        if let id {
+                            let target = keyboardSelection?.id == id ? keyboardSelection?.scrollTarget : nil
+                            reader.scrollTo(target ?? id)
+                        }
                     }
                     .onChange(of: pasteScrollRequest) {
                         if let id = rows.first?.id { reader.scrollTo(id, anchor: .top) }
                     }
                     .macClipboardToast(model.macClipboardToast)
             }
+            .frame(maxHeight: .infinity)
             MacClipComposer(model: model, compact: true)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func historyRows(_ rows: [Summary], highlighted: String?) -> some View {
+        let hovered = rows.first { $0.id == hoveredID }
+        let previewID = hovered?.id ?? (showsKeyboardPreview && !searching ? highlighted : nil)
         let preview = rows.first {
-            $0.id == highlighted && !searching && MacMenuPreviewText.supports($0) &&
+            $0.id == previewID && MacMenuPreviewText.supports($0) &&
             !MacHistoryPrivacy.isMasked($0.name, sensitive: maskSensitive, codes: maskCodes, forDetail: false)
         }
         return ScrollView {
@@ -199,7 +219,14 @@ struct MenuContent: View {
                     ForEach(rows) { row in
                         VStack(spacing: 0) {
                             Button { copyAndClose(row) } label: { label(for: row, previewing: row.id == preview?.id) }
-                                .buttonStyle(MacMenuRowStyle())
+                                .buttonStyle(MacMenuRowStyle(hovering: hoveredID == row.id) { hovering in
+                                    if hovering {
+                                        hoveredID = row.id
+                                        showsKeyboardPreview = false
+                                    } else if hoveredID == row.id {
+                                        hoveredID = nil
+                                    }
+                                })
                                 .background(row.id == highlighted ? palette.accentSoft : .clear)
                                 .accessibilityAddTraits(row.id == highlighted ? .isSelected : [])
                                 .accessibilityIdentifier("mac.menu.copy.\(row.id)")
@@ -217,6 +244,9 @@ struct MenuContent: View {
                             Rectangle().fill(palette.divider).frame(height: 1)
                         }
                         .id(row.id)
+                        .onDisappear {
+                            if hoveredID == row.id { hoveredID = nil }
+                        }
                     }
                 }
             }
@@ -229,7 +259,8 @@ struct MenuContent: View {
                     if !visibleRow.isEmpty {
                         MacMenuPreview(summary: preview, library: library, row: visibleRow,
                                        titleWidth: anchors.title.map { geometry[$0].width } ?? 0,
-                                       scheme: scheme, maskSensitive: maskSensitive, maskCodes: maskCodes)
+                                       scheme: scheme, maskSensitive: maskSensitive, maskCodes: maskCodes,
+                                       includeUntruncatedText: preview.id == hovered?.id)
                             .id(preview.id)
                     }
                 }
@@ -291,7 +322,7 @@ struct MenuContent: View {
     }
 
     private func highlightedRow(in rows: [Summary]) -> Summary? {
-        rows.first { $0.id == keyboardSelection } ?? (openedByShortcut || keyboardSelection != nil ? rows.first : nil)
+        rows.first { $0.id == keyboardSelection?.id } ?? (openedByShortcut || keyboardSelection != nil ? rows.first : nil)
     }
 
     private func handleHistoryKey(_ event: NSEvent, window: NSWindow) -> Bool {
@@ -319,7 +350,7 @@ struct MenuContent: View {
             let rows = records
             searching = false
             keyboardNavigation = false
-            keyboardSelection = highlightedRow(in: rows)?.id ?? rows.first?.id
+            keyboardSelection = (highlightedRow(in: rows) ?? rows.first).map { ($0.id, nil) }
             window.makeFirstResponder(window)
             return true
         }
@@ -331,7 +362,10 @@ struct MenuContent: View {
         case kVK_UpArrow, kVK_DownArrow:
             let step = event.keyCode == kVK_UpArrow ? -1 : 1
             let next = current.map { min(max(0, $0 + step), rows.count - 1) } ?? 0
-            keyboardSelection = rows[next].id
+            let scrollIndex = min(max(0, next + step * 3), rows.count - 1)
+            hoveredID = nil
+            keyboardSelection = (rows[next].id, rows[scrollIndex].id)
+            showsKeyboardPreview = true
             return true
         case kVK_Return, kVK_ANSI_KeypadEnter:
             guard let current else { return false }
@@ -370,7 +404,7 @@ struct MenuContent: View {
     private func label(for row: Summary, previewing: Bool) -> some View {
         let masked = MacHistoryPrivacy.isMasked(row.name, sensitive: maskSensitive, codes: maskCodes, forDetail: false)
         return HStack(spacing: 9) {
-            MacClipTile(row: row, imageLibrary: masked ? nil : model.library)
+            MacClipTile(row: row, imageLibrary: masked ? nil : model.library, compact: true)
             Text(masked ? "••••••••" : row.name)
                 .font(MacMenuPreviewText.titleFont(for: row))
                 .lineLimit(1)
@@ -388,7 +422,7 @@ struct MenuContent: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(minHeight: 52)
+        .frame(minHeight: 40)
         .contentShape(Rectangle())
     }
 
@@ -408,20 +442,46 @@ struct MenuContent: View {
 
 private struct MacMenuRowStyle: ButtonStyle {
     @Environment(\.colorScheme) private var scheme
-    @State private var hovering = false
+    let hovering: Bool
+    let onHover: (Bool) -> Void
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(configuration.isPressed || hovering ? MacPalette(scheme).raised : .clear)
-            .onHover { hovering = $0 }
+            .onHover(perform: onHover)
     }
 }
 
-@MainActor final class MacMenuController: NSObject, ObservableObject, NSWindowDelegate, NSPopoverDelegate {
+struct MacMenuPointerExit: NSViewRepresentable {
+    let onExit: () -> Void
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                           owner: view))
+        return view
+    }
+
+    func updateNSView(_ view: TrackingView, context: Context) {
+        view.onExit = onExit
+    }
+
+    final class TrackingView: NSView {
+        var onExit: (() -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func mouseExited(with event: NSEvent) {
+            onExit?()
+        }
+    }
+}
+
+@MainActor final class MacMenuController: NSObject, ObservableObject, NSWindowDelegate {
     @Published var requestedPage: MacWorkspace.Page?
     private var status: NSStatusItem?
-    private let popover = NSPopover()
     private var panel: NSPanel?
+    private var menuHeight = MenuContent.size.height
     private var localClickMonitor: Any?
     private var globalClickMonitor: Any?
     private var copyToast: MacCopyToastPanel?
@@ -443,14 +503,11 @@ private struct MacMenuRowStyle: ButtonStyle {
         self.openMain = openMain
         guard status == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "list.clipboard", accessibilityDescription: "ClipRelay")
+        item.button?.image = MacStatusIcon.image
         item.button?.target = self
         item.button?.action = #selector(statusPressed)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         status = item
-        popover.behavior = .applicationDefined
-        popover.animates = false
-        popover.delegate = self
     }
 
     private func installShortcutHandler() {
@@ -587,40 +644,44 @@ private struct MacMenuRowStyle: ButtonStyle {
     }
 
     private func toggle(fromShortcut: Bool = false) {
-        if popover.isShown || panel != nil {
+        if panel != nil {
             close()
             return
         }
-        guard let model else { return }
+        guard let model, let screen = statusButton?.window?.screen
+            ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
+        let visibleFrame = screen.visibleFrame
+        let anchor = statusButtonFrame
+        let placement = MacMenuPanelPlacement(visibleFrame: visibleFrame, anchor: anchor, contentHeight: menuHeight)
         let content = MenuContent(model: model, openMain: showMain, openPrivacy: { [weak self] in self?.showWorkspace(on: .privacy) },
-                                  close: close, showCopyConfirmation: showCopied, openedByShortcut: fromShortcut)
-            .modifier(MacAppearance())
-        if !fromShortcut, let status, status.isVisible, let button = status.button, button.window?.isVisible == true {
-            popover.contentViewController = NSHostingController(rootView: content)
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        } else if let screen = statusButton?.window?.screen
-            ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
-            let frame = screen.visibleFrame
-            let anchor = statusButtonFrame
-            let x = min(max(frame.minX, (anchor?.midX ?? frame.maxX - 199) - 187), frame.maxX - 374)
-            let y = max(frame.minY, min(frame.maxY, anchor?.minY ?? frame.maxY - 12) - 568)
-            let rect = NSRect(x: x, y: y, width: 374, height: 568)
-            let floating = MacMenuPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            floating.level = .popUpMenu
-            floating.hasShadow = true
-            floating.isOpaque = false
-            floating.backgroundColor = .clear
-            floating.delegate = self
-            floating.contentViewController = NSHostingController(rootView: content.clipShape(RoundedRectangle(cornerRadius: 20)))
-            panel = floating
-            floating.makeKeyAndOrderFront(nil)
-        }
-        if popover.isShown || panel != nil { watchOutsideClicks() }
+                                  close: close, showCopyConfirmation: showCopied, openedByShortcut: fromShortcut, height: nil)
+        let floating = MacMenuPanel(contentRect: placement.frame, styleMask: [.borderless, .nonactivatingPanel],
+                                    backing: .buffered, defer: false)
+        let root = MacMenuPanelContent(content: content, arrowX: placement.arrowX) { [weak self, weak floating] height in
+            guard let self, let floating else { return }
+            let resized = MacMenuPanelPlacement(visibleFrame: visibleFrame, anchor: anchor, contentHeight: height)
+            guard resized.frame != floating.frame else { return }
+            self.menuHeight = resized.contentHeight
+            floating.setFrame(resized.frame, display: true)
+            floating.invalidateShadow()
+        }.modifier(MacAppearance())
+        let host = NSHostingController(rootView: root)
+        host.sizingOptions = []
+        floating.level = .popUpMenu
+        floating.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        floating.hasShadow = true
+        floating.isOpaque = false
+        floating.backgroundColor = .clear
+        floating.delegate = self
+        floating.contentViewController = host
+        floating.setFrame(placement.frame, display: false)
+        panel = floating
+        floating.makeKeyAndOrderFront(nil)
+        watchOutsideClicks()
     }
 
     private func close() {
         stopWatchingOutsideClicks()
-        popover.close()
         let floating = panel
         panel = nil
         floating?.close()
@@ -637,7 +698,7 @@ private struct MacMenuRowStyle: ButtonStyle {
         stopWatchingOutsideClicks()
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
-            // A native submenu can extend outside the popover.
+            // A native submenu can extend outside the panel.
             guard RunLoop.current.currentMode != .eventTracking else { return event }
             let location = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
             self?.closeIfOutside(location)
@@ -649,8 +710,7 @@ private struct MacMenuRowStyle: ButtonStyle {
     }
 
     private func closeIfOutside(_ location: NSPoint) {
-        let menu = panel ?? (popover.isShown ? popover.contentViewController?.view.window : nil)
-        if menu?.frame.contains(location) != true, statusButtonFrame?.contains(location) != true { close() }
+        if panel?.frame.contains(location) != true, statusButtonFrame?.contains(location) != true { close() }
     }
 
     private func stopWatchingOutsideClicks() {
@@ -660,19 +720,9 @@ private struct MacMenuRowStyle: ButtonStyle {
         globalClickMonitor = nil
     }
 
-    func popoverDidClose(_ notification: Notification) {
-        stopWatchingOutsideClicks()
-        popover.contentViewController = nil
-    }
-
     private func showCopied() {
-        let statusButton = status?.isVisible == true ? status?.button : nil
-        let statusWindow = statusButton?.window
-        let menuWindow = popover.contentViewController?.view.window ?? panel
-        let screen = menuWindow?.screen ?? statusWindow?.screen ?? NSScreen.main
-        let anchor = statusWindow.flatMap { window in
-            statusButton.map { window.convertToScreen($0.convert($0.bounds, to: nil)) }
-        } ?? menuWindow?.frame
+        let screen = panel?.screen ?? statusButton?.window?.screen ?? NSScreen.main
+        let anchor = statusButtonFrame ?? panel?.frame
         close()
         guard let screen else { return }
         showCopyToast(on: screen, centeredOn: anchor)
@@ -728,6 +778,94 @@ private struct MacMenuRowStyle: ButtonStyle {
 
 private final class MacMenuPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+}
+
+struct MacMenuPanelPlacement {
+    static let arrowHeight = MacMenuBubbleShape.arrowDepth
+    static let minimumContentHeight: CGFloat = 360
+
+    let frame: CGRect
+    let arrowX: CGFloat?
+    var contentHeight: CGFloat { frame.height - (arrowX == nil ? 0 : Self.arrowHeight) }
+
+    init(visibleFrame: CGRect, anchor: CGRect?, contentHeight: CGFloat = MenuContent.size.height) {
+        let size = MenuContent.size
+        let center = anchor?.midX ?? visibleFrame.maxX - size.width / 2 - 12
+        let x = max(visibleFrame.minX, min(center - size.width / 2, visibleFrame.maxX - size.width))
+        let top = min(visibleFrame.maxY, anchor?.minY ?? visibleFrame.maxY - 12)
+        let arrowHeight = anchor == nil ? 0 : Self.arrowHeight
+        let height = min(max(Self.minimumContentHeight, contentHeight) + arrowHeight, top - visibleFrame.minY)
+        frame = CGRect(x: x, y: top - height, width: size.width, height: height)
+        arrowX = anchor.map { $0.midX - x }
+    }
+}
+
+struct MacMenuPanelContent<Content: View>: View {
+    let content: Content
+    let arrowX: CGFloat?
+    var resize: ((CGFloat) -> Void)? = nil
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let shape = MacMenuBubbleShape(arrow: arrowX.map(MacMenuBubbleShape.Arrow.top), cornerRadius: 20)
+        let arrowHeight = arrowX == nil ? 0 : MacMenuPanelPlacement.arrowHeight
+        VStack(spacing: 0) {
+            content
+            if let resize {
+                Capsule()
+                    .fill(MacPalette(scheme).muted.opacity(0.55))
+                    .frame(width: 32, height: 3)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 12)
+                    .background(MacPalette(scheme).raised)
+                    .overlay { MacMenuResizeHandle(arrowHeight: arrowHeight, resize: resize) }
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.top, arrowHeight)
+        .background(MacPalette(scheme).surface)
+        .clipShape(shape)
+        .overlay { shape.stroke(MacPalette(scheme).line, lineWidth: 1).allowsHitTesting(false) }
+    }
+}
+
+struct MacMenuResizeHandle: NSViewRepresentable {
+    let arrowHeight: CGFloat
+    let resize: (CGFloat) -> Void
+
+    func makeNSView(context: Context) -> HandleView { HandleView() }
+
+    func updateNSView(_ view: HandleView, context: Context) {
+        view.arrowHeight = arrowHeight
+        view.resize = resize
+    }
+
+    final class HandleView: NSView {
+        var arrowHeight: CGFloat = 0
+        var resize: ((CGFloat) -> Void)?
+        private var dragStart: (mouseY: CGFloat, height: CGFloat)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .resizeUpDown)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            dragStart = (window.convertPoint(toScreen: event.locationInWindow).y, window.frame.height - arrowHeight)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window, let dragStart else { return }
+            let mouseY = window.convertPoint(toScreen: event.locationInWindow).y
+            resize?(dragStart.height + dragStart.mouseY - mouseY)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            dragStart = nil
+        }
+    }
 }
 
 struct MacWorkspaceWindow: View {

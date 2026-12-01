@@ -57,10 +57,12 @@ enum MacViewCheck {
         window.isReleasedWhenClosed = false
         defer { window.close() }
         try checkMenuImage(in: root.appendingPathComponent("menu-image"), window: window)
+        try checkMenuPanelArrow(model, in: window)
+        try checkMenuResize(model, in: window)
         try checkCopyToastPlacement(model, in: window)
         try checkOperationNoticeLayout(model, in: window)
         try checkClipboardToast(model, in: window)
-        try checkMenuKeyboardAndToast(model)
+        try checkMenuKeyboardAndToast(in: root.appendingPathComponent("menu-keyboard"))
         try checkMenuPaste(in: root.appendingPathComponent("menu-paste"))
         for page in MacWorkspace.Page.allCases {
             try render(MacWorkspace(model: model, initialPage: page), size: size, in: window, name: String(describing: page))
@@ -180,52 +182,184 @@ enum MacViewCheck {
             print("FAIL arrow-key selection should load a larger image preview")
             throw RelayFailure.invalid
         }
+        func pointerTracker(in view: NSView) -> MacMenuPointerExit.TrackingView? {
+            if let tracker = view as? MacMenuPointerExit.TrackingView { return tracker }
+            return view.subviews.lazy.compactMap { pointerTracker(in: $0) }.first
+        }
+        guard let tracker = pointerTracker(in: host),
+              let area = tracker.trackingAreas.first,
+              let exit = NSEvent.enterExitEvent(with: .mouseExited, location: NSPoint(x: -1, y: -1),
+                  modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                  context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)
+        else { throw RelayFailure.invalid }
+        (area.owner as? NSView)?.mouseExited(with: exit)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        host.layoutSubtreeIfNeeded()
+        guard preview(in: host) == nil else { throw RelayFailure.invalid }
+        try press(kVK_DownArrow)
+        for _ in 0..<10 where preview(in: host)?.imageSize == nil {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            host.layoutSubtreeIfNeeded()
+        }
+        guard preview(in: host)?.imageSize?.width == 1000 else {
+            print("FAIL Down at the last row should restore its preview after the pointer leaves")
+            throw RelayFailure.invalid
+        }
+        (area.owner as? NSView)?.mouseExited(with: exit)
         try press(kVK_UpArrow)
+        for _ in 0..<10 where preview(in: host) == nil {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            host.layoutSubtreeIfNeeded()
+        }
+        guard case .text? = preview(in: host) else { throw RelayFailure.invalid }
         try press(kVK_UpArrow)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
         guard preview(in: host) == nil, !window.isVisible else { throw RelayFailure.invalid }
-        print("PASS arrow keys switch between Markdown and a larger image and clear the preview on a short row")
+        print("PASS leaving the menu hides its preview and arrow keys restore it, including at the end of the list")
     }
 
     @MainActor private static func checkMenuImagePreview(_ image: CGImage, in window: NSWindow) throws {
         let screen = CGRect(x: -1600, y: 30, width: 1600, height: 860)
-        let menu = CGRect(x: -1220, y: 280, width: 374, height: 568)
-        let nearRightEdge = menu.offsetBy(dx: 820, dy: 0)
-        let imageSize = CGSize(width: image.width, height: image.height)
-        guard let right = MacMenuPreviewPlacement(menu: menu, rowY: 820, visibleFrame: screen, imageSize: imageSize),
-              let left = MacMenuPreviewPlacement(menu: nearRightEdge, rowY: 68, visibleFrame: screen, imageSize: imageSize),
-              right.arrowOnLeft, !left.arrowOnLeft,
-              right.frame.width == 684, left.frame.width == right.frame.width,
-              right.frame.height < right.frame.width,
-              right.frame.minX >= menu.maxX, left.frame.maxX <= nearRightEdge.minX,
-              screen.contains(right.frame), screen.contains(left.frame),
-              abs(right.frame.maxY - right.arrowY - 820) < 1,
-              abs(left.frame.maxY - left.arrowY - 68) < 1
+        let menu = CGRect(x: -990, y: 280, width: 374, height: 568)
+        let roomOnBothSides = CGRect(x: -1700, y: 30, width: 1900, height: 860)
+        let nearRightEdge = menu.offsetBy(dx: 600, dy: 0)
+        let content = MacMenuPreviewContent.image(image)
+        guard let top = MacMenuPreviewPlacement(menu: menu, rowY: 820, visibleFrame: roomOnBothSides, content: content),
+              let bottom = MacMenuPreviewPlacement(menu: nearRightEdge, rowY: 68, visibleFrame: screen, content: content),
+              top.frame.width == 684, bottom.frame.width == top.frame.width,
+              top.frame.height < top.frame.width,
+              top.frame.maxX - menu.minX == 10, bottom.frame.maxX - nearRightEdge.minX == 10,
+              roomOnBothSides.contains(top.frame), screen.contains(bottom.frame),
+              abs(top.frame.maxY - top.arrowY - 820) < 1,
+              abs(bottom.frame.maxY - bottom.arrowY - 68) < 1
         else { throw RelayFailure.invalid }
         let narrowScreen = CGRect(x: 0, y: 0, width: 760, height: 640)
         let centeredMenu = CGRect(x: 230, y: 45, width: 374, height: 568)
-        guard let compact = MacMenuPreviewPlacement(menu: centeredMenu, rowY: 350, visibleFrame: narrowScreen, imageSize: imageSize),
-              !compact.arrowOnLeft, compact.frame.width < right.frame.width,
-              narrowScreen.contains(compact.frame)
+        guard let compact = MacMenuPreviewPlacement(menu: centeredMenu, rowY: 350, visibleFrame: narrowScreen, content: content),
+              compact.frame.width < top.frame.width, compact.frame.maxX - centeredMenu.minX == 10,
+              narrowScreen.contains(compact.frame),
+              MacMenuPreviewPlacement(menu: CGRect(x: 100, y: 100, width: 374, height: 568),
+                                      rowY: 450, visibleFrame: CGRect(x: 0, y: 0, width: 1200, height: 800), content: content) == nil
         else { throw RelayFailure.invalid }
-        try render(MacMenuPreviewBubble(content: .image(image), position: right, scheme: .dark),
-                   size: right.frame.size, in: window, name: "menu-image-right")
-        try render(MacMenuPreviewBubble(content: .image(image), position: left, scheme: .light),
-                   size: left.frame.size, in: window, name: "menu-image-left")
-        print("PASS menu image preview prefers the right, flips left, and fits the visible display")
+        try render(MacMenuPreviewBubble(content: content, position: top, scheme: .dark),
+                   size: top.frame.size, in: window, name: "menu-image-left-dark")
+        try render(MacMenuPreviewBubble(content: content, position: bottom, scheme: .light),
+                   size: bottom.frame.size, in: window, name: "menu-image-left-light")
+        print("PASS image previews stay left, including when there is more room on the right")
+    }
+
+    @MainActor private static func checkMenuPanelArrow(_ model: Model, in window: NSWindow) throws {
+        let screen = CGRect(x: -1600, y: 30, width: 1600, height: 860)
+        let anchors = [-1584.0, -800.0, -16.0].map { x in
+            CGRect(x: x - 12, y: 890, width: 24, height: 24)
+        }
+        for anchor in anchors {
+            let placement = MacMenuPanelPlacement(visibleFrame: screen, anchor: anchor)
+            guard let arrowX = placement.arrowX,
+                  placement.frame.minX + arrowX == anchor.midX,
+                  placement.frame.maxY == anchor.minY,
+                  placement.frame.height == MenuContent.size.height + MacMenuPanelPlacement.arrowHeight,
+                  screen.contains(placement.frame) else { throw RelayFailure.invalid }
+        }
+        let unanchored = MacMenuPanelPlacement(visibleFrame: screen, anchor: nil)
+        guard unanchored.arrowX == nil, unanchored.frame.size == MenuContent.size else { throw RelayFailure.invalid }
+        let placement = MacMenuPanelPlacement(visibleFrame: screen, anchor: anchors[2])
+        try render(MacMenuPanelContent(content: MenuContent(model: model), arrowX: placement.arrowX),
+                   size: placement.frame.size, in: window, name: "menu-panel-arrow")
+        print("PASS menu panel arrow tracks the icon center, including at the edges of a secondary display")
+    }
+
+    @MainActor private static func checkMenuResize(_ model: Model, in window: NSWindow) throws {
+        let defaults = UserDefaults.standard
+        let oldArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        defaults.setVolatileDomain(oldArguments.merging([MacHistoryAuthentication.preference: false]) { _, new in new },
+                                   forName: UserDefaults.argumentDomain)
+        defer { defaults.setVolatileDomain(oldArguments, forName: UserDefaults.argumentDomain) }
+        let screen = CGRect(x: -1600, y: 30, width: 1600, height: 860)
+        let anchor = CGRect(x: -812, y: screen.maxY, width: 24, height: 24)
+        let initial = MacMenuPanelPlacement(visibleFrame: screen, anchor: anchor)
+        let root = MacMenuPanelContent(content: MenuContent(model: model, height: nil), arrowX: initial.arrowX) { height in
+            let placement = MacMenuPanelPlacement(visibleFrame: screen, anchor: anchor, contentHeight: height)
+            window.setFrame(placement.frame, display: false)
+        }
+        let host = NSHostingController(rootView: root)
+        host.sizingOptions = []
+        window.contentViewController = host
+        defer { window.contentViewController = nil }
+        window.setFrame(initial.frame, display: false)
+        host.view.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+
+        func views(in view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap { views(in: $0) }
+        }
+        let subviews = views(in: host.view)
+        guard let handle = subviews.compactMap({ $0 as? MacMenuResizeHandle.HandleView }).first,
+              let history = subviews.compactMap({ $0 as? NSScrollView }).max(by: { $0.frame.height < $1.frame.height }),
+              handle.frame.height == 12, history.frame.height > 100 else {
+            print("FAIL resize handle or history list did not lay out")
+            throw RelayFailure.invalid
+        }
+        let initialListHeight = history.frame.height
+        let handleCenter = NSPoint(x: handle.bounds.midX, y: handle.bounds.midY)
+        guard host.view.hitTest(handle.convert(handleCenter, to: host.view.superview)) === handle else {
+            print("FAIL bottom handle does not receive clicks")
+            throw RelayFailure.invalid
+        }
+        let mouseStart = window.convertPoint(toScreen: handle.convert(handleCenter, to: nil))
+        func event(_ type: NSEvent.EventType, offset: CGFloat) throws -> NSEvent {
+            let point = window.convertPoint(fromScreen: NSPoint(x: mouseStart.x, y: mouseStart.y + offset))
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                                windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                clickCount: 1, pressure: 1) else { throw RelayFailure.invalid }
+            return event
+        }
+        handle.mouseDown(with: try event(.leftMouseDown, offset: 0))
+        handle.mouseDragged(with: try event(.leftMouseDragged, offset: -140))
+        host.view.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        guard window.frame.maxY == initial.frame.maxY, window.frame.height == initial.frame.height + 140,
+              abs(history.frame.height - initialListHeight - 140) < 1 else {
+            print("FAIL drag should grow the list with the panel · panel \(window.frame.height) · list \(history.frame.height)")
+            throw RelayFailure.invalid
+        }
+        handle.mouseDragged(with: try event(.leftMouseDragged, offset: -1200))
+        guard window.frame.minY == screen.minY else { throw RelayFailure.invalid }
+        handle.mouseDragged(with: try event(.leftMouseDragged, offset: 1200))
+        guard window.frame.height == MacMenuPanelPlacement.minimumContentHeight + MacMenuPanelPlacement.arrowHeight else {
+            throw RelayFailure.invalid
+        }
+        handle.mouseUp(with: try event(.leftMouseUp, offset: 1200))
+        print("PASS menu bottom drag resizes the history list within screen and minimum height bounds")
     }
 
     @MainActor private static func checkMenuTextPreview(in window: NSWindow) throws {
-        func preview(_ clip: Clip, width: CGFloat = 240) -> AttributedString? {
+        func preview(_ clip: Clip, width: CGFloat = 240, hovering: Bool = false) -> AttributedString? {
             let row = Summary(id: clip.id.uuidString, name: clip.name, kind: clip.kind, source: "QA", pinned: false, type: clip.type)
             guard case let .text(text)? = MacMenuPreviewText.content(for: clip, row: row, titleWidth: width,
-                                                                    maskSensitive: true, maskCodes: true, tint: .blue)
+                                                                    maskSensitive: true, maskCodes: true, tint: .blue,
+                                                                    includeUntruncatedText: hovering)
             else { return nil }
             return text
         }
         let plain = Clip.text("An ordinary string under eighty characters that is too wide for the row.")
         let sensitive = Clip.text(String(repeating: "Prefix ", count: 15) + " password: secret")
         let html = Clip(name: "HTML", type: UTType.html.identifier, bytes: Data("<h1>HTML title</h1><p><strong>Bold</strong> content</p>".utf8))
+        let unicodeHTML = "<p><strong>随贴中文</strong> 🌏 &amp; café</p>"
+        let fragment = Clip(name: "HTML fragment", type: UTType.html.identifier, bytes: Data(unicodeHTML.utf8))
+        let document = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>" + unicodeHTML + "</body></html>"
+        let htmlFile = Clip(name: "test.html", type: UTType.html.identifier, bytes: Data(document.utf8), isFile: true)
+        guard let utf16Data = unicodeHTML.data(using: .utf16) else { throw RelayFailure.invalid }
+        let utf16HTML = Clip(name: "UTF-16 HTML", type: UTType.html.identifier, bytes: utf16Data)
+        for clip in [fragment, htmlFile, utf16HTML] {
+            let rendered = preview(clip)
+            let renderedText = rendered.map { String($0.characters).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            guard renderedText == "随贴中文 🌏 & café",
+                  rendered?.runs.first?.inlinePresentationIntent == .stronglyEmphasized else {
+                print("FAIL menu preview HTML encoding · \(clip.name) · \(String(describing: renderedText))")
+                throw RelayFailure.invalid
+            }
+        }
         let rtf = Clip(name: "RTF", type: UTType.rtf.identifier, bytes: Data(#"{\rtf1\ansi \b Rich text\b0  body}"#.utf8))
         let markdown = Clip(name: "note.md", type: UTType.plainText.identifier, bytes: Data("# File heading\n\n**Bold**".utf8), isFile: true)
         let long = Clip.text("Important clipboard text\n" + String(repeating: "More text wraps across the card to show more of the original clipboard item.\n", count: 100))
@@ -234,21 +368,45 @@ enum MacViewCheck {
         let rtfText = preview(rtf).map { String($0.characters) }
         let markdownText = preview(markdown).map { String($0.characters) }
         guard preview(.text("Short")) == nil, preview(sensitive) == nil,
+              preview(.text("Short"), hovering: true).map({ String($0.characters) }) == "Short",
+              preview(sensitive, hovering: true) == nil,
               plain.name == plain.text, plainText == plain.text, preview(plain, width: 1000) == nil,
               htmlText?.hasPrefix("HTML title") == true, htmlText?.contains("Bold content") == true,
               rtfText?.contains("Rich text body") == true,
               markdownText == "File heading\nBold",
-              let text = preview(long), text.characters.last == "…",
-              let placement = MacMenuPreviewPlacement(menu: CGRect(x: 40, y: 100, width: 374, height: 568), rowY: 450,
-                                                       visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 900), imageSize: nil),
-              placement.frame.width == 564
+              let text = preview(long), text.characters.last == "…"
         else {
             print("FAIL menu preview text formats, privacy, or truncation · HTML \(String(describing: htmlText)), RTF \(String(describing: rtfText)), Markdown \(String(describing: markdownText))")
             throw RelayFailure.invalid
         }
-        try render(MacMenuPreviewBubble(content: .text(text), position: placement, scheme: .dark),
-                   size: placement.frame.size, in: window, name: "menu-text")
         print("PASS menu preview renders text, Markdown, HTML, and RTF and respects privacy")
+
+        let menu = CGRect(x: 600, y: 100, width: 374, height: 568)
+        let screen = CGRect(x: 0, y: 0, width: 1800, height: 900)
+        let rowY: CGFloat = 450
+        let short = MacMenuPreviewContent.text(AttributedString("Short"))
+        let wrapped = MacMenuPreviewContent.text(AttributedString("An ordinary string that wraps when the preview has less room."))
+        let narrowMenu = menu.offsetBy(dx: -400, dy: 0)
+        guard let single = MacMenuPreviewPlacement(menu: menu, rowY: rowY, visibleFrame: screen, content: short),
+              let wide = MacMenuPreviewPlacement(menu: menu, rowY: rowY, visibleFrame: screen, content: wrapped),
+              let narrow = MacMenuPreviewPlacement(menu: narrowMenu, rowY: rowY, visibleFrame: screen, content: wrapped),
+              let capped = MacMenuPreviewPlacement(menu: menu, rowY: rowY, visibleFrame: screen, content: .text(text)),
+              single.frame.height > 30, single.frame.height < 56,
+              wide.frame.height == single.frame.height, wide.frame.width == 564,
+              single.arrowY == single.frame.height / 2, single.frame.midY == rowY,
+              narrow.frame.height > wide.frame.height, narrow.frame.width < wide.frame.width,
+              capped.frame.height == 328,
+              [single, wide, capped].allSatisfy({ $0.frame.maxX - menu.minX == 10 && screen.contains($0.frame) }),
+              narrow.frame.maxX - narrowMenu.minX == 10, screen.contains(narrow.frame)
+        else {
+            print("FAIL menu text preview should fit one line, grow with wrapping and cap long content on the left")
+            throw RelayFailure.invalid
+        }
+        try render(MacMenuPreviewBubble(content: short, position: single, scheme: .light),
+                   size: single.frame.size, in: window, name: "menu-text-single-line")
+        try render(MacMenuPreviewBubble(content: .text(text), position: capped, scheme: .dark),
+                   size: capped.frame.size, in: window, name: "menu-text")
+        print("PASS menu text previews fit one line, grow with wrapping and cap long content on the left")
     }
 
     @MainActor private static func checkClipboardToast(_ model: Model, in window: NSWindow) throws {
@@ -357,12 +515,17 @@ enum MacViewCheck {
         print("PASS shortcut recorder captures combinations, left/right Control and other double-press keys, and Escape can cancel")
     }
 
-    @MainActor private static func checkMenuKeyboardAndToast(_ model: Model) throws {
+    @MainActor private static func checkMenuKeyboardAndToast(in root: URL) throws {
         let defaults = UserDefaults.standard
         let oldArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
         defaults.setVolatileDomain(oldArguments.merging([MacHistoryAuthentication.preference: false]) { _, new in new },
                                    forName: UserDefaults.argumentDomain)
         defer { defaults.setVolatileDomain(oldArguments, forName: UserDefaults.argumentDomain) }
+        let model = Model()
+        let library = try Library(root)
+        model.transfer = Exchange(library, try Identity(secret: Data(repeating: 22, count: 32), name: "QA"))
+        try library.saveCopies((0..<24).map { .text("Menu keyboard fixture \($0)") }, source: "QA")
+        model.reload()
         let size = NSSize(width: 374, height: 568)
         let window = HiddenFocusWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: size),
                                       styleMask: [.titled], backing: .buffered, defer: false)
@@ -431,6 +594,38 @@ enum MacViewCheck {
             throw RelayFailure.invalid
         }
         print("PASS menu Command-F focuses search, Escape returns to the list, and arrow keys and Return copy the selected row")
+        model.macClipboardToast.dismiss()
+
+        func scrollViews(in view: NSView) -> [NSScrollView] {
+            (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap { scrollViews(in: $0) }
+        }
+        guard let scroll = scrollViews(in: host).max(by: { $0.frame.height < $1.frame.height }),
+              let document = scroll.documentView else { throw RelayFailure.invalid }
+        let rowHeight = document.frame.height / CGFloat(rows.count)
+        let firstScroll = Int(scroll.contentView.bounds.height / rowHeight) - 3
+        let top = scroll.contentView.bounds.minY
+        guard firstScroll > 1 else { throw RelayFailure.invalid }
+        for _ in 1..<firstScroll { try press(kVK_DownArrow) }
+        guard abs(scroll.contentView.bounds.minY - top) < 1 else { throw RelayFailure.invalid }
+        try press(kVK_DownArrow)
+        guard scroll.contentView.bounds.minY > top else {
+            print("FAIL Down Arrow should scroll as the selection enters the last three visible rows")
+            throw RelayFailure.invalid
+        }
+        for _ in firstScroll..<(rows.count - 1) { try press(kVK_DownArrow) }
+        let bottom = scroll.contentView.bounds.minY
+        let firstFullyVisibleRow = Int(ceil((bottom - 0.5) / rowHeight))
+        let firstUpScroll = firstFullyVisibleRow + 2
+        for _ in (firstUpScroll + 1)..<(rows.count - 1) { try press(kVK_UpArrow) }
+        guard abs(scroll.contentView.bounds.minY - bottom) < 1 else { throw RelayFailure.invalid }
+        try press(kVK_UpArrow)
+        guard scroll.contentView.bounds.minY < bottom else {
+            print("FAIL Up Arrow should scroll as the selection enters the first three visible rows")
+            throw RelayFailure.invalid
+        }
+        try press(kVK_Return)
+        guard copied.last == rows[firstUpScroll].id else { throw RelayFailure.invalid }
+        print("PASS menu keyboard scrolls three rows ahead in both directions")
     }
 
     @MainActor private static func checkDockVisibility(_ application: NSApplication, shortcuts: MacMenuController,

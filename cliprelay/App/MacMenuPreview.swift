@@ -41,6 +41,7 @@ struct MacMenuPreview: View {
     let scheme: ColorScheme
     let maskSensitive: Bool
     let maskCodes: Bool
+    let includeUntruncatedText: Bool
     @State private var image: CGImage?
     @State private var clip: Clip?
 
@@ -49,7 +50,8 @@ struct MacMenuPreview: View {
         guard let clip else { return nil }
         return MacMenuPreviewText.content(for: clip, row: summary, titleWidth: titleWidth,
                                           maskSensitive: maskSensitive, maskCodes: maskCodes,
-                                          tint: MacPalette(scheme).accent)
+                                          tint: MacPalette(scheme).accent,
+                                          includeUntruncatedText: includeUntruncatedText)
     }
 
     var body: some View {
@@ -85,41 +87,45 @@ struct MacMenuPreview: View {
     }
 }
 
-struct MacMenuPreviewPlacement: Equatable {
-    static let arrowWidth: CGFloat = 12
+@MainActor struct MacMenuPreviewPlacement: Equatable {
     static let imageInset: CGFloat = 9
     static let textInset: CGFloat = 15
     private static let screenInset: CGFloat = 8
-    private static let menuGap: CGFloat = 2
+    // Let the arrow cross the panel edge while leaving the preview body outside it.
+    private static let arrowOverlap = MacMenuBubbleShape.arrowDepth - 2
 
     let frame: CGRect
-    let arrowOnLeft: Bool
     let arrowY: CGFloat
 
-    init?(menu: CGRect, rowY: CGFloat, visibleFrame: CGRect, imageSize: CGSize?) {
+    init?(menu: CGRect, rowY: CGFloat, visibleFrame: CGRect, content: MacMenuPreviewContent) {
         let screen = visibleFrame.insetBy(dx: Self.screenInset, dy: Self.screenInset)
+        let imageSize = content.imageSize
         let heightLimit = min(imageSize == nil ? 328 : 480, screen.height)
         guard heightLimit >= 100 else { return nil }
+        let availableWidth = menu.minX - screen.minX
+        guard availableWidth >= (imageSize == nil ? 140 : 100) else { return nil }
         let ratio = imageSize.flatMap { $0.height > 0 && $0.width > 0 ? $0.width / $0.height : nil }
         let verticalInsets = Self.imageInset * 2
-        let horizontalInsets = verticalInsets + Self.arrowWidth
+        let horizontalInsets = verticalInsets + MacMenuBubbleShape.arrowDepth
         let preferredWidth = ratio.map { min(684, max(100, (heightLimit - verticalInsets) * $0 + horizontalInsets)) } ?? 564
-        let right = screen.maxX - menu.maxX - Self.menuGap
-        let left = menu.minX - screen.minX - Self.menuGap
-        if right >= preferredWidth {
-            arrowOnLeft = true
-        } else if left >= preferredWidth {
-            arrowOnLeft = false
-        } else {
-            arrowOnLeft = right >= left
+        let width = min(preferredWidth, availableWidth + Self.arrowOverlap)
+        let height: CGFloat
+        switch content {
+        case .image:
+            guard let ratio else { return nil }
+            height = min(heightLimit, max(72, (width - horizontalInsets) / ratio + verticalInsets))
+        case .text(let text):
+            let bodyWidth = width - MacMenuBubbleShape.arrowDepth
+            let host = NSHostingView(rootView: MacMenuPreviewBubble.textBody(text)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: bodyWidth, alignment: .leading))
+            height = min(heightLimit, ceil(host.fittingSize.height))
         }
-        let width = min(preferredWidth, arrowOnLeft ? right : left)
-        guard width >= (imageSize == nil ? 140 : 100) else { return nil }
-        let height = ratio.map { min(heightLimit, max(72, (width - horizontalInsets) / $0 + verticalInsets)) } ?? heightLimit
-        let x = arrowOnLeft ? menu.maxX + Self.menuGap : menu.minX - Self.menuGap - width
+        let x = menu.minX + Self.arrowOverlap - width
         let y = min(max(rowY - height / 2, screen.minY), screen.maxY - height)
         frame = CGRect(x: x, y: y, width: width, height: height)
-        arrowY = min(max(y + height - rowY, 28), height - 28)
+        let arrowInset = min(28, height / 2)
+        arrowY = min(max(frame.maxY - rowY, arrowInset), height - arrowInset)
     }
 }
 
@@ -130,6 +136,7 @@ struct MacMenuPreviewPlacement: Equatable {
     private var panel: MacMenuPreviewPanel?
     private var content: NSHostingView<MacMenuPreviewBubble>?
     private var placement: MacMenuPreviewPlacement?
+    private var lastLayout: (menu: CGRect, rowY: CGFloat, screen: CGRect)?
 
     override var isFlipped: Bool { true }
 
@@ -152,6 +159,7 @@ struct MacMenuPreviewPlacement: Equatable {
     }
 
     func dismiss() {
+        lastLayout = nil
         guard let panel else { return }
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
@@ -167,8 +175,12 @@ struct MacMenuPreviewPlacement: Equatable {
         }
         let rowInWindow = convert(row, to: nil)
         let rowY = window.convertToScreen(rowInWindow).midY
+        let layout = (menu: window.frame, rowY: rowY, screen: screen.visibleFrame)
+        if let lastLayout, !contentChanged,
+           lastLayout.menu == layout.menu, lastLayout.rowY == layout.rowY, lastLayout.screen == layout.screen { return }
+        lastLayout = layout
         guard let position = MacMenuPreviewPlacement(menu: window.frame, rowY: rowY,
-                                                  visibleFrame: screen.visibleFrame, imageSize: preview.imageSize) else {
+                                                     visibleFrame: screen.visibleFrame, content: preview) else {
             dismiss()
             return
         }
@@ -215,7 +227,7 @@ struct MacMenuPreviewBubble: View {
 
     var body: some View {
         let palette = MacPalette(scheme)
-        let shape = MacMenuPreviewBubbleShape(arrowOnLeft: position.arrowOnLeft, arrowY: position.arrowY)
+        let shape = MacMenuBubbleShape(arrow: .right(position.arrowY), cornerRadius: 14)
         Group {
             switch content {
             case let .image(image):
@@ -226,49 +238,80 @@ struct MacMenuPreviewBubble: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(MacMenuPreviewPlacement.imageInset)
             case let .text(text):
-                Text(text)
-                    .font(.system(size: 14))
+                Self.textBody(text)
                     .foregroundStyle(palette.text)
-                    .lineSpacing(3)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(MacMenuPreviewPlacement.textInset)
+                    .frame(maxHeight: .infinity, alignment: .topLeading)
             }
         }
-        .padding(position.arrowOnLeft ? .leading : .trailing, MacMenuPreviewPlacement.arrowWidth)
+        .padding(.trailing, MacMenuBubbleShape.arrowDepth)
         .frame(width: position.frame.width, height: position.frame.height)
         .background(palette.surface, in: shape)
         .overlay { shape.stroke(palette.line, lineWidth: 1) }
     }
+
+    static func textBody(_ text: AttributedString) -> some View {
+        Text(text)
+            .font(.system(size: 14))
+            .lineSpacing(3)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(MacMenuPreviewPlacement.textInset)
+    }
 }
 
-private struct MacMenuPreviewBubbleShape: Shape {
-    let arrowOnLeft: Bool
-    let arrowY: CGFloat
+struct MacMenuBubbleShape: Shape {
+    enum Arrow {
+        case top(CGFloat)
+        case right(CGFloat)
+    }
+
+    static let arrowDepth: CGFloat = 12
+    let arrow: Arrow?
+    let cornerRadius: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let tip = rect.minX + 0.5
-        let edge = tip + MacMenuPreviewPlacement.arrowWidth
-        let right = rect.maxX - 0.5
-        let top = rect.minY + 0.5
-        let bottom = rect.maxY - 0.5
-        let radius: CGFloat = 14
-        let y = rect.minY + arrowY
+        switch arrow {
+        case .top(let offset):
+            return topArrowPath(in: rect, offset: offset)
+        case .right(let offset):
+            let rotated = CGRect(x: 0, y: 0, width: rect.height, height: rect.width)
+            return topArrowPath(in: rotated, offset: offset)
+                .applying(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: rect.maxX, ty: rect.minY))
+        case nil:
+            return RoundedRectangle(cornerRadius: cornerRadius).path(in: rect.insetBy(dx: 0.5, dy: 0.5))
+        }
+    }
+
+    private func topArrowPath(in rect: CGRect, offset: CGFloat) -> Path {
+        let bounds = rect.insetBy(dx: 0.5, dy: 0.5)
+        let left = bounds.minX
+        let right = bounds.maxX
+        let tip = bounds.minY
+        let top = tip + Self.arrowDepth
+        let bottom = bounds.maxY
+        let center = min(max(rect.minX + offset, left + 1), right - 1)
+        let halfBase: CGFloat = 13
+        let widthScale = min(1, (center - left) / (2 * halfBase), (right - center) / (2 * halfBase))
+        let leftRadius = min(cornerRadius, center - halfBase * widthScale - left)
+        let rightRadius = min(cornerRadius, right - center - halfBase * widthScale)
+        func arrowPoint(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: center + x * widthScale, y: tip + y)
+        }
+
         var path = Path()
-        path.move(to: CGPoint(x: edge + radius, y: top))
-        path.addArc(tangent1End: CGPoint(x: right, y: top), tangent2End: CGPoint(x: right, y: bottom), radius: radius)
-        path.addArc(tangent1End: CGPoint(x: right, y: bottom), tangent2End: CGPoint(x: edge, y: bottom), radius: radius)
-        path.addArc(tangent1End: CGPoint(x: edge, y: bottom), tangent2End: CGPoint(x: edge, y: y + 13), radius: radius)
-        path.addLine(to: CGPoint(x: edge, y: y + 13))
-        path.addQuadCurve(to: CGPoint(x: edge - 3, y: y + 8), control: CGPoint(x: edge, y: y + 10))
-        path.addLine(to: CGPoint(x: tip + 2, y: y + 2))
-        path.addQuadCurve(to: CGPoint(x: tip + 2, y: y - 2), control: CGPoint(x: tip - 1, y: y))
-        path.addLine(to: CGPoint(x: edge - 3, y: y - 8))
-        path.addQuadCurve(to: CGPoint(x: edge, y: y - 13), control: CGPoint(x: edge, y: y - 10))
-        path.addArc(tangent1End: CGPoint(x: edge, y: top), tangent2End: CGPoint(x: right, y: top), radius: radius)
+        path.move(to: CGPoint(x: left + leftRadius, y: top))
+        path.addLine(to: arrowPoint(-halfBase, Self.arrowDepth))
+        path.addQuadCurve(to: arrowPoint(-8, Self.arrowDepth - 3), control: arrowPoint(-10, Self.arrowDepth))
+        path.addLine(to: arrowPoint(-2, 2))
+        path.addQuadCurve(to: arrowPoint(2, 2), control: arrowPoint(0, -1))
+        path.addLine(to: arrowPoint(8, Self.arrowDepth - 3))
+        path.addQuadCurve(to: arrowPoint(halfBase, Self.arrowDepth), control: arrowPoint(10, Self.arrowDepth))
+        path.addArc(tangent1End: CGPoint(x: right, y: top), tangent2End: CGPoint(x: right, y: bottom), radius: rightRadius)
+        path.addArc(tangent1End: CGPoint(x: right, y: bottom), tangent2End: CGPoint(x: left, y: bottom), radius: cornerRadius)
+        path.addArc(tangent1End: CGPoint(x: left, y: bottom), tangent2End: CGPoint(x: left, y: top), radius: cornerRadius)
+        path.addArc(tangent1End: CGPoint(x: left, y: top), tangent2End: CGPoint(x: center, y: top), radius: leftRadius)
         path.closeSubpath()
-        if arrowOnLeft { return path }
-        return path.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: rect.minX + rect.maxX, ty: 0))
+        return path
     }
 }
 #endif
