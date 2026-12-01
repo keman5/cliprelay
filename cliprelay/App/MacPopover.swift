@@ -44,11 +44,13 @@ struct MenuContent: View {
     @State private var keyboardSelection: (id: String, scrollTarget: String?)?
     @State private var hoveredID: String?
     @State private var showsKeyboardPreview = true
+    @State private var optionTapKey: UInt16?
     @State private var pasteScrollRequest = 0
     @State private var historyVisible = false
     @State private var session = MacHistorySession()
     @FocusState private var searching: Bool
     @State private var keyboardNavigation = false
+    @AppStorage("mac.menuPreviewsEnabled") private var menuPreviewsEnabled = true
     @AppStorage("mac.maskSensitive") private var maskSensitive = true
     @AppStorage("mac.maskCodes") private var maskCodes = false
     @Environment(\.colorScheme) private var scheme
@@ -89,6 +91,7 @@ struct MenuContent: View {
                             .onDisappear {
                                 historyVisible = false
                                 hoveredID = nil
+                                optionTapKey = nil
                             }
                             .task(id: search) { [search] in await findMatches(for: search) }
                     }
@@ -199,10 +202,7 @@ struct MenuContent: View {
     private func historyRows(_ rows: [Summary], highlighted: String?) -> some View {
         let hovered = rows.first { $0.id == hoveredID }
         let previewID = hovered?.id ?? (showsKeyboardPreview && !searching ? highlighted : nil)
-        let preview = rows.first {
-            $0.id == previewID && MacMenuPreviewText.supports($0) &&
-            !MacHistoryPrivacy.isMasked($0.name, sensitive: maskSensitive, codes: maskCodes, forDetail: false)
-        }
+        let preview = menuPreviewsEnabled ? previewRow(in: rows, id: previewID) : nil
         return ScrollView {
             if rows.isEmpty && (search.query.isEmpty || matches?.request.query == search.query) {
                 Text(search.query.isEmpty && !pinnedOnly && kind == nil ? "No clipboard history" : "No matching items")
@@ -325,10 +325,35 @@ struct MenuContent: View {
         rows.first { $0.id == keyboardSelection?.id } ?? (openedByShortcut || keyboardSelection != nil ? rows.first : nil)
     }
 
+    private func previewRow(in rows: [Summary], id: String?) -> Summary? {
+        rows.first {
+            $0.id == id && MacMenuPreviewText.supports($0) &&
+            !MacHistoryPrivacy.isMasked($0.name, sensitive: maskSensitive, codes: maskCodes, forDetail: false)
+        }
+    }
+
     private func handleHistoryKey(_ event: NSEvent, window: NSWindow) -> Bool {
         guard historyVisible, !pairing, selectedID == nil else { return false }
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let editor = window.firstResponder as? NSTextView
+        if event.type == .flagsChanged {
+            let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift, .function])
+            let isOptionKey = event.keyCode == kVK_Option || event.keyCode == kVK_RightOption
+            if isOptionKey && modifiers == .option {
+                optionTapKey = optionTapKey == nil ? event.keyCode : nil
+                return false
+            }
+            let tappedOption = isOptionKey && modifiers.isEmpty && event.keyCode == optionTapKey
+            optionTapKey = nil
+            guard tappedOption, !searching, editor?.isEditable != true else { return false }
+            let rows = records
+            let target = hoveredID ?? highlightedRow(in: rows)?.id
+            guard previewRow(in: rows, id: target) != nil else { return false }
+            menuPreviewsEnabled.toggle()
+            if menuPreviewsEnabled { showsKeyboardPreview = true }
+            return false
+        }
+        optionTapKey = nil
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
             keyboardNavigation = false
             searching = true
@@ -568,6 +593,8 @@ struct MacMenuPointerExit: NSViewRepresentable {
         if modifiers == MacMenuShortcut.doublePress {
             doublePressMonitor.onTrigger = { [weak self] in
                 guard let self, self.onRecordingShortcut == nil else { return }
+                // While the menu is open, Option belongs to its preview shortcut.
+                if self.panel != nil && (key == kVK_Option || key == kVK_RightOption) { return }
                 Task { @MainActor in
                     guard self.onRecordingShortcut == nil,
                           self.registeredShortcut?.key == key,

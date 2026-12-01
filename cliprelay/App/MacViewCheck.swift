@@ -135,11 +135,14 @@ enum MacViewCheck {
     }
 
     @MainActor private static func checkMenuPreviewSelection(_ model: Model, size: NSSize) throws {
+        let suite = "ClipRelay.MenuPreviewQA." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw RelayFailure.invalid }
+        defer { defaults.removePersistentDomain(forName: suite) }
         let window = HiddenFocusWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: size),
                                       styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let host = NSHostingView(rootView: MenuContent(model: model))
+        var host = NSHostingView(rootView: MenuContent(model: model).defaultAppStorage(defaults))
         window.contentView = host
         window.makeFirstResponder(window)
 
@@ -147,8 +150,8 @@ enum MacViewCheck {
             if let anchor = view as? MacMenuPreviewAnchorView { return anchor.preview }
             return view.subviews.lazy.compactMap { preview(in: $0) }.first
         }
-        func press(_ key: Int) throws {
-            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        func press(_ key: Int, modifiers: NSEvent.ModifierFlags = [], type: NSEvent.EventType = .keyDown) throws {
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
                 timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "",
                 charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(key))
             else { throw RelayFailure.invalid }
@@ -216,6 +219,56 @@ enum MacViewCheck {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
         guard preview(in: host) == nil, !window.isVisible else { throw RelayFailure.invalid }
         print("PASS leaving the menu hides its preview and arrow keys restore it, including at the end of the list")
+
+        try press(kVK_DownArrow)
+        for _ in 0..<10 where preview(in: host) == nil {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            host.layoutSubtreeIfNeeded()
+        }
+        guard case .text? = preview(in: host) else { throw RelayFailure.invalid }
+        let responder = window.firstResponder
+        try press(kVK_Option, modifiers: .option, type: .flagsChanged)
+        try press(kVK_LeftArrow, modifiers: .option)
+        try press(kVK_Option, type: .flagsChanged)
+        guard case .text? = preview(in: host) else {
+            print("FAIL Option combined with another key should keep the preview visible")
+            throw RelayFailure.invalid
+        }
+        try press(kVK_Option, modifiers: .option, type: .flagsChanged)
+        try press(kVK_Option, type: .flagsChanged)
+        guard preview(in: host) == nil, window.firstResponder === responder else {
+            print("FAIL tapping Option should hide the preview without moving focus")
+            throw RelayFailure.invalid
+        }
+        try press(kVK_DownArrow)
+        guard preview(in: host) == nil else { throw RelayFailure.invalid }
+
+        host = NSHostingView(rootView: MenuContent(model: model, openedByShortcut: true).defaultAppStorage(defaults))
+        window.contentView = host
+        window.makeFirstResponder(window)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        try press(kVK_DownArrow)
+        guard preview(in: host) == nil else {
+            print("FAIL reopening the menu should keep previews hidden")
+            throw RelayFailure.invalid
+        }
+        try press(kVK_RightOption, modifiers: .option, type: .flagsChanged)
+        try press(kVK_RightOption, type: .flagsChanged)
+        for _ in 0..<10 where preview(in: host) == nil {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            host.layoutSubtreeIfNeeded()
+        }
+        guard case .text? = preview(in: host) else {
+            print("FAIL tapping right Option should show the selected entry's preview")
+            throw RelayFailure.invalid
+        }
+        try press(kVK_Tab)
+        guard case .text? = preview(in: host), defaults.bool(forKey: "mac.menuPreviewsEnabled") else {
+            print("FAIL Tab should leave the saved preview setting enabled")
+            throw RelayFailure.invalid
+        }
+        print("PASS either Option key toggles menu previews and remembers their visibility when reopened")
     }
 
     @MainActor private static func checkMenuImagePreview(_ image: CGImage, in window: NSWindow) throws {
@@ -228,7 +281,8 @@ enum MacViewCheck {
               let bottom = MacMenuPreviewPlacement(menu: nearRightEdge, rowY: 68, visibleFrame: screen, content: content),
               top.frame.width == 684, bottom.frame.width == top.frame.width,
               top.frame.height < top.frame.width,
-              top.frame.maxX - menu.minX == 10, bottom.frame.maxX - nearRightEdge.minX == 10,
+              top.frame.maxX - menu.minX == 15,
+              bottom.frame.maxX - nearRightEdge.minX == 15,
               roomOnBothSides.contains(top.frame), screen.contains(bottom.frame),
               abs(top.frame.maxY - top.arrowY - 820) < 1,
               abs(bottom.frame.maxY - bottom.arrowY - 68) < 1
@@ -236,7 +290,9 @@ enum MacViewCheck {
         let narrowScreen = CGRect(x: 0, y: 0, width: 760, height: 640)
         let centeredMenu = CGRect(x: 230, y: 45, width: 374, height: 568)
         guard let compact = MacMenuPreviewPlacement(menu: centeredMenu, rowY: 350, visibleFrame: narrowScreen, content: content),
-              compact.frame.width < top.frame.width, compact.frame.maxX - centeredMenu.minX == 10,
+              compact.frame.width < top.frame.width,
+              compact.frame.maxX - centeredMenu.minX == 15,
+              compact.frame.minX == narrowScreen.minX + 10,
               narrowScreen.contains(compact.frame),
               MacMenuPreviewPlacement(menu: CGRect(x: 100, y: 100, width: 374, height: 568),
                                       rowY: 450, visibleFrame: CGRect(x: 0, y: 0, width: 1200, height: 800), content: content) == nil
@@ -245,7 +301,7 @@ enum MacViewCheck {
                    size: top.frame.size, in: window, name: "menu-image-left-dark")
         try render(MacMenuPreviewBubble(content: content, position: bottom, scheme: .light),
                    size: bottom.frame.size, in: window, name: "menu-image-left-light")
-        print("PASS image previews stay left, including when there is more room on the right")
+        print("PASS image previews stay left with the correct horizontal offset")
     }
 
     @MainActor private static func checkMenuPanelArrow(_ model: Model, in window: NSWindow) throws {
@@ -396,8 +452,10 @@ enum MacViewCheck {
               single.arrowY == single.frame.height / 2, single.frame.midY == rowY,
               narrow.frame.height > wide.frame.height, narrow.frame.width < wide.frame.width,
               capped.frame.height == 328,
-              [single, wide, capped].allSatisfy({ $0.frame.maxX - menu.minX == 10 && screen.contains($0.frame) }),
-              narrow.frame.maxX - narrowMenu.minX == 10, screen.contains(narrow.frame)
+              [single, wide, capped].allSatisfy({
+                  $0.frame.maxX - menu.minX == 15 && screen.contains($0.frame)
+              }),
+              narrow.frame.maxX - narrowMenu.minX == 15, screen.contains(narrow.frame)
         else {
             print("FAIL menu text preview should fit one line, grow with wrapping and cap long content on the left")
             throw RelayFailure.invalid

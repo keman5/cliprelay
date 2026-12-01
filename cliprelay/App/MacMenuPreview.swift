@@ -91,8 +91,9 @@ struct MacMenuPreview: View {
     static let imageInset: CGFloat = 9
     static let textInset: CGFloat = 15
     private static let screenInset: CGFloat = 8
-    // Let the arrow cross the panel edge while leaving the preview body outside it.
-    private static let arrowOverlap = MacMenuBubbleShape.arrowDepth - 2
+    // Include the one-point outline so the two borders share the same stroke.
+    private static let panelOverlap = MacMenuBubbleShape.arrowDepth + 1
+    private static let horizontalOffset: CGFloat = 2
 
     let frame: CGRect
     let arrowY: CGFloat
@@ -108,7 +109,7 @@ struct MacMenuPreview: View {
         let verticalInsets = Self.imageInset * 2
         let horizontalInsets = verticalInsets + MacMenuBubbleShape.arrowDepth
         let preferredWidth = ratio.map { min(684, max(100, (heightLimit - verticalInsets) * $0 + horizontalInsets)) } ?? 564
-        let width = min(preferredWidth, availableWidth + Self.arrowOverlap)
+        let width = min(preferredWidth, availableWidth + Self.panelOverlap)
         let height: CGFloat
         switch content {
         case .image:
@@ -121,7 +122,7 @@ struct MacMenuPreview: View {
                 .frame(width: bodyWidth, alignment: .leading))
             height = min(heightLimit, ceil(host.fittingSize.height))
         }
-        let x = menu.minX + Self.arrowOverlap - width
+        let x = menu.minX + Self.panelOverlap - width + Self.horizontalOffset
         let y = min(max(rowY - height / 2, screen.minY), screen.maxY - height)
         frame = CGRect(x: x, y: y, width: width, height: height)
         let arrowInset = min(28, height / 2)

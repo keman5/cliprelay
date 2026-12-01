@@ -249,7 +249,7 @@ struct MacWorkspaceFocus: NSViewRepresentable {
                 object: window, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.clearInitialFocus() }
                 }
-            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
                 self?.handle(event) == true ? nil : event
             }
             clearInitialFocus()
@@ -265,7 +265,12 @@ struct MacWorkspaceFocus: NSViewRepresentable {
         }
 
         private func handle(_ event: NSEvent) -> Bool {
-            guard let window, event.window === window, window.attachedSheet == nil else { return false }
+            guard let window, window.attachedSheet == nil else { return false }
+            if event.type == .flagsChanged {
+                guard event.window === window || (event.window == nil && window.isKeyWindow) else { return false }
+                return handleKey?(event, window) == true
+            }
+            guard event.window === window else { return false }
             hasInteracted = true
             guard event.type == .keyDown else {
                 keyboardNavigation.wrappedValue = false
