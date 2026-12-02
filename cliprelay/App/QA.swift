@@ -467,6 +467,9 @@ enum QA {
     #endif
 
     static func testStorage(in dir: URL) throws {
+        let services = Bundle.main.object(forInfoDictionaryKey: "NSBonjourServices") as? [String]
+        guard services == [LANDiscovery.serviceType] else { throw RelayFailure.invalid }
+        print("PASS the packaged Bonjour permission and discovery service agree")
         try ClipArchive.selfCheck(in: dir.appendingPathComponent("archive"))
         print("PASS encrypted archives restore and replay, reject damage, and decode the legacy format")
         try testOldLibraryMigration(in: dir.appendingPathComponent("original-library"))
@@ -525,10 +528,11 @@ enum QA {
               let plugins = Bundle.main.builtInPlugInsURL else { throw RelayFailure.storage }
         for name in ["ClipRelayKeyboard", "ClipRelayShare"] {
             let bundle = Bundle(url: plugins.appendingPathComponent(name + ".appex"))
-            guard bundle?.object(forInfoDictionaryKey: "ClipRelayAppGroup") as? String == identifier
+            guard bundle?.object(forInfoDictionaryKey: "ClipRelayAppGroup") as? String == identifier,
+                  bundle?.object(forInfoDictionaryKey: LANDiscovery.serviceInfoKey) as? String == LANDiscovery.serviceType
             else { throw RelayFailure.storage }
         }
-        print("PASS main app and extensions resolve the same installed App Group")
+        print("PASS main app and extensions share the installed App Group and Bonjour service")
     }
     #endif
 

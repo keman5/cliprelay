@@ -3,7 +3,14 @@ import Network
 import dnssd
 
 final class LANDiscovery {
-    static let serviceType = "_cliprelay._tcp"
+    static let serviceInfoKey = "ClipRelayBonjourService"
+    static let serviceType: String = {
+        guard let type = Bundle.main.object(forInfoDictionaryKey: serviceInfoKey) as? String,
+              type.hasPrefix("_"), type.hasSuffix("._tcp") else {
+            preconditionFailure("Missing or invalid Bonjour service type in the app bundle")
+        }
+        return type
+    }()
     static let domain = "local."
 
     private let ownService: String
