@@ -915,8 +915,8 @@ struct MacWorkspaceWindow: View {
     @ObservedObject var model: Model
     @ObservedObject var menu: MacMenuController
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("mac.showMenuBarIcon") private var showMenuBarIcon = true
-    @AppStorage("mac.showDockIcon") private var showDockIcon = true
+    @AppStorage(ClipRelayPreferences.macMenuBarIcon) private var showMenuBarIcon: Bool
+    @AppStorage(ClipRelayPreferences.macDockIcon) private var showDockIcon: Bool
     @AppStorage(MacMenuShortcut.keyCodeKey) private var shortcutKey = MacMenuShortcut.standard.key
     @AppStorage(MacMenuShortcut.modifiersKey) private var shortcutModifiers = MacMenuShortcut.standard.modifiers
 

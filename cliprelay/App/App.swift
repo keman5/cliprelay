@@ -121,12 +121,12 @@ import Network
                     self?.reload()
                     #if os(macOS)
                     self?.recordTransfer(route)
-                    if UserDefaults.standard.bool(forKey: "mac.playSyncSound") {
+                    if ClipRelayPreferences.macSyncSound.isEnabled() {
                         NSSound(named: NSSound.Name("Pop"))?.play()
                     }
                     #else
                     self?.recordPhoneRoute(route)
-                    if ClipRelayPreferences.defaults.bool(forKey: "phone.syncSound") { AudioServicesPlaySystemSound(1057) }
+                    if ClipRelayPreferences.phoneSyncSound.isEnabled() { AudioServicesPlaySystemSound(1057) }
                     if UIApplication.shared.applicationState == .active, !ClipRelayPreferences.phoneHistoryLock.isEnabled() {
                         self?.showPhoneToast(ClipRelayPreferences.localized("Received"), clipID: clipID)
                     }

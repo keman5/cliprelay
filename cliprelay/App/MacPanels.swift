@@ -372,9 +372,9 @@ struct MacSettingsPanel: View {
     let group: Group
     @AppStorage("ui.language") private var language = "system"
     @AppStorage("ui.theme") private var theme = "system"
-    @AppStorage("mac.showMenuBarIcon") private var menuBarIcon = true
-    @AppStorage("mac.showDockIcon") private var dockIcon = true
-    @AppStorage("mac.playSyncSound") private var sound = false
+    @AppStorage(ClipRelayPreferences.macMenuBarIcon) private var menuBarIcon: Bool
+    @AppStorage(ClipRelayPreferences.macDockIcon) private var dockIcon: Bool
+    @AppStorage(ClipRelayPreferences.macSyncSound) private var sound: Bool
     @AppStorage(MacMenuShortcut.keyCodeKey) private var keyCode = MacMenuShortcut.standard.key
     @AppStorage(MacMenuShortcut.modifiersKey) private var modifiers = MacMenuShortcut.standard.modifiers
     @AppStorage(ClipRelayPreferences.macCapture) private var capture: Bool

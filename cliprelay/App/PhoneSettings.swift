@@ -83,7 +83,7 @@ struct PhonePrivacyStorage: View {
     @AppStorage(ClipRelayPreferences.phoneCapture, store: ClipRelayPreferences.defaults) private var capture: Bool
     @AppStorage(ClipRelayPreferences.phoneDiscovery, store: ClipRelayPreferences.defaults) private var discovery: Bool
     @AppStorage(ClipRelayPreferences.phoneReconnectSync, store: ClipRelayPreferences.defaults) private var retry: Bool
-    @AppStorage("phone.syncSound", store: ClipRelayPreferences.defaults) private var sound = false
+    @AppStorage(ClipRelayPreferences.phoneSyncSound, store: ClipRelayPreferences.defaults) private var sound: Bool
     @State private var exporting = false
     @State private var file: URL?
     var body: some View {
