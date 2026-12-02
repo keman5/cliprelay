@@ -562,8 +562,11 @@ enum QA {
         else { throw RelayFailure.invalid }
 
         var phone = SyncSchedule()
-        guard phone.begin(retryWhenBusy: false), phone.isRunning, !phone.takeDeferredSync(),
-              !phone.canStart(retryWhenBusy: true), !phone.canStart(retryWhenBusy: true),
+        guard phone.scheduleAutomatic(), !phone.scheduleAutomatic(), !phone.takeDeferredSync()
+        else { throw RelayFailure.invalid }
+        phone.takeScheduledAutomatic()
+        guard phone.begin(retryWhenBusy: false), phone.isRunning,
+              !phone.scheduleAutomatic(), !phone.scheduleAutomatic(),
               !phone.begin(retryWhenBusy: false) else { throw RelayFailure.invalid }
         phone.finish()
         guard !phone.isRunning, phone.takeDeferredSync(), !phone.takeDeferredSync() else { throw RelayFailure.invalid }
@@ -583,7 +586,7 @@ enum QA {
         overlapping.finish()
         guard !overlapping.desktopSyncIsDue(at: start.addingTimeInterval(2), canSync: true, retriesEnabled: false)
         else { throw RelayFailure.invalid }
-        print("PASS desktop retry timing, phone reconnect coalescing, and automatic work survives an overlapping manual sync")
+        print("PASS desktop retry timing, automatic requests coalesce before and during an active sync")
     }
 
     static func testSyncRequest() throws {

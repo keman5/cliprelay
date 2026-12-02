@@ -230,7 +230,7 @@ import Network
         monitor.start(queue: .main)
     }
 
-    func refreshPhoneDiscovery() {
+    private func refreshPhoneDiscovery() {
         guard !peers.isEmpty, ClipRelayPreferences.discoveryEnabled else { return }
         if transfer?.hasListener == true {
             transfer?.discovery.restart()
@@ -248,7 +248,7 @@ import Network
     private func retryPhoneSync() {
         guard UIApplication.shared.applicationState == .active, !peers.isEmpty, !ClipRelayPreferences.paused,
               ClipRelayPreferences.phoneReconnectSync.isEnabled() else { return }
-        if syncSchedule.canStart(retryWhenBusy: true) { startQuietSync() }
+        startQuietSync()
     }
     #endif
     func startNetworking(port: UInt16 = 0) {
@@ -483,7 +483,12 @@ import Network
     }
 
     private func startQuietSync() {
-        Task { await synchronize(.automatic) }
+        guard syncSchedule.scheduleAutomatic() else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            self.syncSchedule.takeScheduledAutomatic()
+            await self.synchronize(.automatic)
+        }
     }
 
     private var isSyncPaused: Bool {
