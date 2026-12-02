@@ -4,7 +4,7 @@ enum ClipRelayPreferences {
     static let locales = ["en", "zh-Hans", "zh-Hant", "ja", "ko", "de", "fr", "es"]
     static let defaults: UserDefaults = {
         #if os(iOS)
-        return UserDefaults(suiteName: "group.cc.macseek.cliprelay") ?? .standard
+        return AppGroup.identifier.flatMap { UserDefaults(suiteName: $0) } ?? .standard
         #else
         return .standard
         #endif

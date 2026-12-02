@@ -35,6 +35,9 @@ enum QA {
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
             let me=try Identity(secret:Curve25519.KeyAgreement.PrivateKey().rawRepresentation,name:sender ? "QA Mac":"QA iPhone")
             try ClipArchive.selfCheck(in: dir.appendingPathComponent("archive-tests"))
+            #if os(iOS)
+            try testAppGroup()
+            #endif
             try testCloudConfiguration()
             try testLibraryRollback(in: dir.appendingPathComponent("rollback"))
             try testSourceDevices(in: dir.appendingPathComponent("source-devices"))
@@ -362,6 +365,19 @@ enum QA {
         guard try library.page(kind: "Pinned", search: "keep").isEmpty else { throw RelayFailure.invalid }
         try testHistoryDuplicates(in: dir.appendingPathComponent("duplicates"))
     }
+
+    #if os(iOS)
+    static func testAppGroup() throws {
+        guard let identifier = AppGroup.identifier, !identifier.isEmpty, AppGroup.container != nil,
+              let plugins = Bundle.main.builtInPlugInsURL else { throw RelayFailure.storage }
+        for name in ["ClipRelayKeyboard", "ClipRelayShare"] {
+            let bundle = Bundle(url: plugins.appendingPathComponent(name + ".appex"))
+            guard bundle?.object(forInfoDictionaryKey: "ClipRelayAppGroup") as? String == identifier
+            else { throw RelayFailure.storage }
+        }
+        print("PASS main app and extensions resolve the same installed App Group")
+    }
+    #endif
 
     static func testCloudConfiguration() throws {
         let suite = "ClipRelay.QA.\(UUID().uuidString)"

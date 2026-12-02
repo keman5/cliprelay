@@ -13,6 +13,7 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEVELOPMENT_TEAM: B3ZTS6G82B
     CODE_SIGN_STYLE: Automatic
+    'CLIPRELAY_APP_GROUP[sdk=iphone*]': group.cc.macseek.cliprelay
 targets:
   ClipRelayMac:
     type: application

@@ -59,7 +59,7 @@ final class Library {
     private var cacheVersion: (local: Int64, external: Int64) = (-1, -1)
     static func directory() throws -> URL {
         #if os(iOS)
-        guard let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:"group.cc.macseek.cliprelay") else { throw RelayFailure.storage }
+        guard let root = AppGroup.container else { throw RelayFailure.storage }
         return root.appendingPathComponent("Library/ClipRelay")
         #else
         return try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("cc.macseek.cliprelay")

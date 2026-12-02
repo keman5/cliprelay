@@ -19,8 +19,7 @@ enum KeyboardSetupCheck {
 
     #if os(iOS)
     private static var challengeFile: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.cc.macseek.cliprelay")?
-            .appendingPathComponent("KeyboardSetupCheck")
+        AppGroup.container?.appendingPathComponent("KeyboardSetupCheck")
     }
 
     static var activeChallenge: String? {

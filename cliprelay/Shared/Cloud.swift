@@ -68,7 +68,7 @@ struct Cloud {
 }
 
 private enum RelayCredential {
-    private static var query: [String: Any] {
+    private static func credentialQuery() throws -> [String: Any] {
         var values: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "cc.macseek.cliprelay.relay",
@@ -76,14 +76,15 @@ private enum RelayCredential {
         ]
         #if os(iOS)
         values[kSecUseDataProtectionKeychain as String] = true
-        values[kSecAttrAccessGroup as String] = "group.cc.macseek.cliprelay"
+        guard let group = AppGroup.identifier else { throw RelayFailure.storage }
+        values[kSecAttrAccessGroup as String] = group
         #endif
         return values
     }
 
     static func read(address: String) throws -> String {
         var result: CFTypeRef?
-        let read = query.merging([kSecReturnData as String: true]) { _, new in new }
+        let read = try credentialQuery().merging([kSecReturnData as String: true]) { _, new in new }
         let status = SecItemCopyMatching(read as CFDictionary, &result)
         guard status == errSecSuccess, let bytes = result as? Data,
               let pair = try? Codec.read([String].self, bytes),
@@ -92,6 +93,7 @@ private enum RelayCredential {
     }
 
     static func save(_ token: String, address: String) throws {
+        let query = try credentialQuery()
         let value = [kSecValueData as String: try Codec.pack([address, token])]
         var status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
         if status == errSecItemNotFound {
@@ -105,7 +107,7 @@ private enum RelayCredential {
     }
 
     static func remove() throws {
-        let status = SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(try credentialQuery() as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw RelayFailure.storage }
     }
 }

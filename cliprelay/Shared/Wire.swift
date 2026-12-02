@@ -219,7 +219,8 @@ struct Identity {
         var query: [String: Any] = [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:"cc.macseek.cliprelay.v1", kSecAttrAccount as String:account]
         #if os(iOS)
         let legacy = query
-        query[kSecAttrAccessGroup as String] = "group.cc.macseek.cliprelay"
+        guard let group = AppGroup.identifier else { throw RelayFailure.storage }
+        query[kSecAttrAccessGroup as String] = group
         #endif
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query.merging([kSecReturnData as String:true]) { $1 } as CFDictionary, &result)

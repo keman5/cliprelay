@@ -1,2 +1,2 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>com.apple.security.application-groups</key><array><string>group.cc.macseek.cliprelay</string></array></dict></plist>
+<plist version="1.0"><dict><key>com.apple.security.application-groups</key><array><string>$(CLIPRELAY_APP_GROUP)</string></array></dict></plist>

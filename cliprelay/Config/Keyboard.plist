@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>CFBundleDisplayName</key><string>ClipRelay</string><key>NSExtension</key><dict>
+<plist version="1.0"><dict><key>CFBundleDisplayName</key><string>ClipRelay</string>
+<key>ClipRelayAppGroup</key><string>$(CLIPRELAY_APP_GROUP)</string>
+<key>NSExtension</key><dict>
 <key>NSExtensionPointIdentifier</key><string>com.apple.keyboard-service</string>
 <key>NSExtensionPrincipalClass</key><string>$(PRODUCT_MODULE_NAME).Keyboard</string>
 <key>NSExtensionAttributes</key><dict><key>PrimaryLanguage</key><string>en-US</string><key>IsASCIICapable</key><true/><key>RequestsOpenAccess</key><true/></dict>
