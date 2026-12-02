@@ -120,12 +120,12 @@ final class Keyboard: UIInputViewController {
               ClipRelayPreferences.keyboardCapturesClipboard else { return }
         let pasteboard = UIPasteboard.general
         let version = pasteboard.changeCount
-        guard !ClipRelayPreferences.skipPausedCopy(version: version, key: ClipRelayPreferences.keyboardCaptureKey),
-              version != ClipRelayPreferences.keyboardPasteboardVersion else { return }
+        let capture = ClipRelayPreferences.ClipboardCapture.keyboard
+        guard !capture.skipAutomaticCopy(version: version) else { return }
         guard (pasteboard.hasStrings || pasteboard.hasURLs), !pasteboard.hasImages,
               !pasteboard.types.contains(UTType.fileURL.identifier),
               ClipboardPaste.privateTypes.isDisjoint(with: pasteboard.types) else {
-            ClipRelayPreferences.keyboardPasteboardVersion = version
+            capture.recordVersion(version)
             return
         }
         readingClipboard = true
@@ -147,7 +147,7 @@ final class Keyboard: UIInputViewController {
 
     private func saveClipboard(_ providers: [NSItemProvider], version: Int, in library: Library, manually: Bool) async {
         guard !ClipboardPaste.isPrivate(providers) else {
-            ClipRelayPreferences.keyboardPasteboardVersion = version
+            ClipRelayPreferences.ClipboardCapture.keyboard.recordVersion(version)
             if manually { hint = localize("Private clipboard content was skipped"); render() }
             return
         }
@@ -155,7 +155,7 @@ final class Keyboard: UIInputViewController {
         guard !Task.isCancelled, self.library === library, viewIfLoaded?.window != nil,
               UIPasteboard.general.changeCount == version, hasFullAccess, !ClipRelayPreferences.phoneHistoryLock.isEnabled(),
               manually || (!ClipRelayPreferences.paused && ClipRelayPreferences.keyboardCapturesClipboard) else { return }
-        ClipRelayPreferences.keyboardPasteboardVersion = version
+        ClipRelayPreferences.ClipboardCapture.keyboard.recordVersion(version)
         guard let text else {
             hint = localize(manually ? "No clipboard content could be read." : "Clipboard could not be read. Tap Paste to add it manually.")
             if clips, draft == nil, splitText == nil { render() }
@@ -721,8 +721,7 @@ final class Keyboard: UIInputViewController {
                 if let plain = clip.plain { representations[UTType.utf8PlainText.identifier] = Data(plain.utf8) }
                 let board = UIPasteboard.general
                 board.setItems([representations], options: [.localOnly: true])
-                ClipRelayPreferences.keyboardPasteboardVersion = board.changeCount
-                ClipRelayPreferences.defaults.set(board.changeCount, forKey: "phone.captureVersion")
+                ClipRelayPreferences.recordClipboardWrite(version: board.changeCount)
             }
             if r.fromHub { try paste(library.clip(r.id)) } else { try library.useClip(r.id, paste) }
             hint = ""

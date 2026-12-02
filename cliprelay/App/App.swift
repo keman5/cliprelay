@@ -207,25 +207,21 @@ import Network
         let arguments = ProcessInfo.processInfo.arguments
         if !manually, arguments.contains("--history-ui-qa"), !arguments.contains("--test-clipboard") { return }
         #endif
-        let settings = ClipRelayPreferences.defaults
-        let key = ClipRelayPreferences.phoneCaptureKey
+        let capture = ClipRelayPreferences.ClipboardCapture.phone
         let state = UIApplication.shared.applicationState
         guard manually || ClipRelayPreferences.phoneCapture.isEnabled(), !readingPhoneClipboard,
               manually ? state != .background : state == .active else { return }
         let board = UIPasteboard.general
         let version = board.changeCount
-        if !manually {
-            guard !ClipRelayPreferences.skipPausedCopy(version: version, key: key),
-                  settings.object(forKey: key) as? Int != version else { return }
-        }
+        if !manually, capture.skipAutomaticCopy(version: version) { return }
         guard board.numberOfItems > 0 else {
             if manually { notice = ClipRelayPreferences.localized("No clipboard content could be read.") }
-            settings.set(version, forKey: key)
+            capture.recordVersion(version)
             return
         }
         guard ClipboardPaste.privateTypes.isDisjoint(with: board.types) else {
             if manually { notice = ClipRelayPreferences.localized("Private clipboard content was skipped") }
-            settings.set(version, forKey: key)
+            capture.recordVersion(version)
             return
         }
         readingPhoneClipboard = true
@@ -234,12 +230,12 @@ import Network
         guard !Task.isCancelled, board.changeCount == version else { return }
         if ClipboardPaste.isPrivate(providers) {
             if manually { notice = ClipRelayPreferences.localized("Private clipboard content was skipped") }
-            settings.set(version, forKey: key)
+            capture.recordVersion(version)
             return
         }
         if providers.isEmpty {
             guard UIApplication.shared.applicationState == .active else { return }
-            settings.set(version, forKey: key)
+            capture.recordVersion(version)
             notice = ClipRelayPreferences.localized(manually ? "No clipboard content could be read." :
                 "Clipboard could not be read. Tap Paste to add it manually.")
             return
@@ -263,7 +259,7 @@ import Network
                 failures.append(name + " · " + ClipRelayPreferences.localized(error.localizedDescription))
             }
         }
-        settings.set(version, forKey: key)
+        capture.recordVersion(version)
         if manually || !failures.isEmpty {
             let message = ([String(format: ClipRelayPreferences.localized("Saved %lld items"), saved.count)] + failures).joined(separator: "\n")
             showPhoneToast(message, clipID: saved.last)
@@ -706,8 +702,7 @@ struct ClipRelayApp:App {
     var items:[String:Any]=[clip.type:clip.bytes];if let plain=clip.text{items[UTType.utf8PlainText.identifier]=plain}
     if clip.kind == "File" { items[UTType.fileURL.identifier] = try materialize(clip) as NSURL }
     UIPasteboard.general.setItems([items],options:[.localOnly:true])
-    ClipRelayPreferences.keyboardPasteboardVersion = UIPasteboard.general.changeCount
-    ClipRelayPreferences.defaults.set(UIPasteboard.general.changeCount, forKey: "phone.captureVersion")
+    ClipRelayPreferences.recordClipboardWrite(version: UIPasteboard.general.changeCount)
     #endif
 }
 #if os(macOS)

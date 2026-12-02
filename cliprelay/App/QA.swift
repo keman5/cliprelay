@@ -63,21 +63,23 @@ enum QA {
             defer { store.removePersistentDomain(forName: suite) }
             let pauseStart = Date.now
             ClipRelayPreferences.setPhoneClipboardPaused(true, version: 1, in: store, at: pauseStart)
-            let phoneKey = ClipRelayPreferences.phoneCaptureKey, keyboardKey = ClipRelayPreferences.keyboardCaptureKey
+            let captureClients = ClipRelayPreferences.ClipboardCapture.allCases
             guard store.double(forKey: ClipRelayPreferences.clipboardPauseKey) == pauseStart.timeIntervalSince1970 + 900,
-                  ClipRelayPreferences.skipPausedCopy(version: 2, key: phoneKey, store: store) else { throw RelayFailure.invalid }
+                  ClipRelayPreferences.ClipboardCapture.phone.skipAutomaticCopy(version: 2, in: store) else { throw RelayFailure.invalid }
             store.set(1.0, forKey: ClipRelayPreferences.clipboardPauseKey)
-            for key in [phoneKey, keyboardKey] {
-                guard ClipRelayPreferences.skipPausedCopy(version: 3, key: key, store: store),
-                      store.integer(forKey: key) == 3,
-                      !ClipRelayPreferences.skipPausedCopy(version: 4, key: key, store: store) else { throw RelayFailure.invalid }
+            for capture in captureClients {
+                guard capture.skipAutomaticCopy(version: 3, in: store),
+                      store.integer(forKey: capture.rawValue) == 3,
+                      capture.skipAutomaticCopy(version: 3, in: store),
+                      !capture.skipAutomaticCopy(version: 4, in: store) else { throw RelayFailure.invalid }
             }
             ClipRelayPreferences.setPhoneClipboardPaused(true, version: 5, in: store)
             ClipRelayPreferences.setPhoneClipboardPaused(false, version: 6, in: store)
-            for key in [phoneKey, keyboardKey] {
+            for capture in captureClients {
                 guard store.double(forKey: ClipRelayPreferences.clipboardPauseKey) == 0,
-                      store.integer(forKey: key) == 6,
-                      !ClipRelayPreferences.skipPausedCopy(version: 7, key: key, store: store) else { throw RelayFailure.invalid }
+                      store.integer(forKey: capture.rawValue) == 6,
+                      capture.skipAutomaticCopy(version: 6, in: store),
+                      !capture.skipAutomaticCopy(version: 7, in: store) else { throw RelayFailure.invalid }
             }
             let source = try Library(dir.appendingPathComponent("exports"))
             let styled = Clip(name: "Styled", type: "public.rtf", bytes: Data(#"{\rtf1 Sample}"#.utf8), plain: "Sample")

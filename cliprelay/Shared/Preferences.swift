@@ -89,29 +89,47 @@ enum ClipRelayPreferences {
 
     static var paused: Bool { activePauseDeadline(pauseDeadline()) != nil }
     #if os(iOS)
-    static let phoneCaptureKey = "phone.captureVersion"
-    static let keyboardCaptureKey = "keyboard.pasteboardVersion"
+    enum ClipboardCapture: String, CaseIterable {
+        case phone = "phone.captureVersion"
+        case keyboard = "keyboard.pasteboardVersion"
+
+        private var resumeKey: String { rawValue + ".resume" }
+
+        func recordVersion(_ version: Int, in store: UserDefaults = defaults) {
+            store.set(version, forKey: rawValue)
+        }
+
+        func skipAutomaticCopy(version: Int, in store: UserDefaults = defaults) -> Bool {
+            let paused = activePauseDeadline(pauseDeadline(in: store)) != nil
+            if paused || store.bool(forKey: resumeKey) {
+                // iOS provides no copy timestamp after suspension.
+                recordVersion(version, in: store)
+                if !paused { store.removeObject(forKey: resumeKey) }
+                return true
+            }
+            return store.object(forKey: rawValue) as? Int == version
+        }
+
+        fileprivate func resetForPause(_ paused: Bool, version: Int, in store: UserDefaults) {
+            recordVersion(version, in: store)
+            store.set(paused, forKey: resumeKey)
+        }
+    }
 
     static func setPhoneCapture(_ enabled: Bool, version: Int) {
-        defaults.set(version, forKey: phoneCaptureKey)
+        ClipboardCapture.phone.recordVersion(version)
         defaults.set(enabled, forKey: phoneCapture.key)
     }
 
     static func setPhoneClipboardPaused(_ paused: Bool, version: Int, in store: UserDefaults = defaults, at now: Date = .now) {
-        for key in [phoneCaptureKey, keyboardCaptureKey] {
-            store.set(version, forKey: key)
-            store.set(paused, forKey: key + ".resume")
+        for capture in ClipboardCapture.allCases {
+            capture.resetForPause(paused, version: version, in: store)
         }
         _ = setClipboardPaused(paused, in: store, at: now)
     }
 
-    static func skipPausedCopy(version: Int, key: String, store: UserDefaults = defaults) -> Bool {
-        let active = activePauseDeadline(pauseDeadline(in: store)) != nil
-        guard active || store.bool(forKey: key + ".resume") else { return false }
-        // iOS gives no copy timestamp after suspension. Discard the first observed value on resume.
-        store.set(version, forKey: key)
-        if !active { store.removeObject(forKey: key + ".resume") }
-        return true
+    static func recordClipboardWrite(version: Int) {
+        for capture in ClipboardCapture.allCases { capture.recordVersion(version) }
     }
     #endif
     static var discoveryEnabled: Bool {
@@ -135,11 +153,6 @@ enum ClipRelayPreferences {
     static var keyboardSendsClipboard: Bool {
         get { defaults.bool(forKey: "keyboard.sendsClipboard") }
         set { defaults.set(newValue, forKey: "keyboard.sendsClipboard") }
-    }
-
-    static var keyboardPasteboardVersion: Int? {
-        get { defaults.object(forKey: "keyboard.pasteboardVersion") as? Int }
-        set { defaults.set(newValue, forKey: "keyboard.pasteboardVersion") }
     }
 
     static func match(_ preferred: [String]) -> String {
