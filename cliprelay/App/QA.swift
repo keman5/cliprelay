@@ -204,10 +204,10 @@ enum QA {
                 stage = "new iPhone copy bypasses the sync in progress"
                 let freshText = "New iPhone copy during an existing sync"
                 #if os(iOS)
-                let phone = await MainActor.run {
+                let phone = try await MainActor.run {
                     let model = Model()
                     model.transfer = ex
-                    model.busy = true
+                    guard model.beginSync(retryWhenBusy: false) else { throw RelayFailure.invalid }
                     model.reload()
                     return model
                 }
@@ -562,16 +562,26 @@ enum QA {
         else { throw RelayFailure.invalid }
 
         var phone = SyncSchedule()
-        guard phone.canStart(busy: false, retryWhenBusy: true), !phone.takeDeferredSync(),
-              !phone.canStart(busy: true, retryWhenBusy: true), !phone.canStart(busy: true, retryWhenBusy: true),
-              phone.takeDeferredSync(), !phone.takeDeferredSync() else { throw RelayFailure.invalid }
+        guard phone.begin(retryWhenBusy: false), phone.isRunning, !phone.takeDeferredSync(),
+              !phone.canStart(retryWhenBusy: true), !phone.canStart(retryWhenBusy: true),
+              !phone.begin(retryWhenBusy: false) else { throw RelayFailure.invalid }
+        phone.finish()
+        guard !phone.isRunning, phone.takeDeferredSync(), !phone.takeDeferredSync() else { throw RelayFailure.invalid }
+
         var overlapping = SyncSchedule()
         overlapping.deferSync()
         guard overlapping.desktopSyncIsDue(at: start, canSync: true, retriesEnabled: false),
-              !overlapping.canStart(busy: true, retryWhenBusy: true),
-              overlapping.desktopSyncIsDue(at: start.addingTimeInterval(1), canSync: true, retriesEnabled: false),
-              !overlapping.canStart(busy: true, retryWhenBusy: false),
-              !overlapping.desktopSyncIsDue(at: start.addingTimeInterval(2), canSync: true, retriesEnabled: false)
+              overlapping.begin(retryWhenBusy: false),
+              !overlapping.begin(retryWhenBusy: true),
+              !overlapping.desktopSyncIsDue(at: start, canSync: true, retriesEnabled: false)
+        else { throw RelayFailure.invalid }
+        overlapping.finish()
+        guard overlapping.desktopSyncIsDue(at: start.addingTimeInterval(1), canSync: true, retriesEnabled: false),
+              overlapping.begin(retryWhenBusy: false),
+              !overlapping.begin(retryWhenBusy: false)
+        else { throw RelayFailure.invalid }
+        overlapping.finish()
+        guard !overlapping.desktopSyncIsDue(at: start.addingTimeInterval(2), canSync: true, retriesEnabled: false)
         else { throw RelayFailure.invalid }
         print("PASS desktop retry timing, phone reconnect coalescing, and automatic work survives an overlapping manual sync")
     }

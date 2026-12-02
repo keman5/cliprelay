@@ -22,8 +22,8 @@ import Network
             #endif
         }
     }
-    @Published var busy = false
     private var syncSchedule = SyncSchedule()
+    var busy: Bool { syncSchedule.isRunning }
     #if os(iOS)
     @Published private(set) var phoneToast: PhoneToast?
     private var phoneToastExpiry: Task<Void, Never>?
@@ -248,7 +248,7 @@ import Network
     private func retryPhoneSync() {
         guard UIApplication.shared.applicationState == .active, !peers.isEmpty, !ClipRelayPreferences.paused,
               ClipRelayPreferences.phoneReconnectSync.isEnabled() else { return }
-        if syncSchedule.canStart(busy: busy, retryWhenBusy: true) { startQuietSync() }
+        if syncSchedule.canStart(retryWhenBusy: true) { startQuietSync() }
     }
     #endif
     func startNetworking(port: UInt16 = 0) {
@@ -446,7 +446,7 @@ import Network
     }
 
     private func syncIfDue() {
-        let canSync = macPauseUntil == nil && !busy && !peers.isEmpty
+        let canSync = macPauseUntil == nil && !peers.isEmpty
         if syncSchedule.desktopSyncIsDue(at: .now, canSync: canSync, retriesEnabled: retriesMacSync) {
             startQuietSync()
         }
@@ -474,6 +474,12 @@ import Network
     func sendStoredClip(_ id: String, to peer: Peer?, feedback: ((String) -> Void)? = nil) async {
         do { await syncConfigured(try storedClip(id), to: peer, feedback: feedback) }
         catch { (feedback ?? { self.notice = $0 })(error.localizedDescription) }
+    }
+
+    func beginSync(retryWhenBusy: Bool) -> Bool {
+        guard syncSchedule.begin(retryWhenBusy: retryWhenBusy) else { return false }
+        objectWillChange.send()
+        return true
     }
 
     private func startQuietSync() {
@@ -528,16 +534,16 @@ import Network
             }
             catch {report(error.localizedDescription);return}
         }
-        guard syncSchedule.canStart(busy: busy, retryWhenBusy: quietly || clip != nil) else {
+        guard beginSync(retryWhenBusy: quietly || clip != nil) else {
             if clip != nil && !quietly { report(ClipRelayPreferences.localized("Pending")) }
             return
         }
         #if os(iOS)
         startNetworking()
         #endif
-        busy = true
         defer {
-            busy = false
+            syncSchedule.finish()
+            objectWillChange.send()
             reload()
             #if os(iOS)
             if syncSchedule.takeDeferredSync() { startQuietSync() }

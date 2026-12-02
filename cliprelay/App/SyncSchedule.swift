@@ -1,6 +1,7 @@
 import Foundation
 
 struct SyncSchedule {
+    private(set) var isRunning = false
     private var pending = false
     private var nextDesktopRetry = Date.distantPast
 
@@ -15,15 +16,25 @@ struct SyncSchedule {
     }
 
     mutating func desktopSyncIsDue(at now: Date, canSync: Bool, retriesEnabled: Bool) -> Bool {
-        guard canSync, pending || (retriesEnabled && nextDesktopRetry <= now) else { return false }
+        guard !isRunning, canSync, pending || (retriesEnabled && nextDesktopRetry <= now) else { return false }
         pending = false
         nextDesktopRetry = now.addingTimeInterval(12)
         return true
     }
 
-    mutating func canStart(busy: Bool, retryWhenBusy: Bool) -> Bool {
-        guard busy else { return true }
+    mutating func canStart(retryWhenBusy: Bool) -> Bool {
+        guard isRunning else { return true }
         if retryWhenBusy { deferSync() }
         return false
+    }
+
+    mutating func begin(retryWhenBusy: Bool) -> Bool {
+        guard canStart(retryWhenBusy: retryWhenBusy) else { return false }
+        isRunning = true
+        return true
+    }
+
+    mutating func finish() {
+        isRunning = false
     }
 }
