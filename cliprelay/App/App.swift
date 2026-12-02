@@ -31,7 +31,7 @@ import Network
     private var phoneToastExpiry: Task<Void, Never>?
     @Published private(set) var phoneRevision = 0
     private var phoneVersion: (Int64, Int64) = (-1, -1)
-    private var readingPhoneClipboard = false
+    private let phoneClipboard = PhoneClipboard()
     private var phoneWiFi: NWPathMonitor?
     @Published var phoneRoute = ClipRelayPreferences.defaults.string(forKey: "phone.lastRoute")
     #endif
@@ -205,64 +205,12 @@ import Network
         let arguments = ProcessInfo.processInfo.arguments
         if !manually, arguments.contains("--history-ui-qa"), !arguments.contains("--test-clipboard") { return }
         #endif
-        let capture = ClipRelayPreferences.ClipboardCapture.phone
-        let state = UIApplication.shared.applicationState
-        guard manually || ClipRelayPreferences.phoneCapture.isEnabled(), !readingPhoneClipboard,
-              manually ? state != .background : state == .active else { return }
-        let board = UIPasteboard.general
-        let version = board.changeCount
-        if !manually, capture.skipAutomaticCopy(version: version) { return }
-        guard board.numberOfItems > 0 else {
-            if manually { notice = ClipRelayPreferences.localized("No clipboard content could be read.") }
-            capture.recordVersion(version)
-            return
-        }
-        guard ClipboardPaste.privateTypes.isDisjoint(with: board.types) else {
-            if manually { notice = ClipRelayPreferences.localized("Private clipboard content was skipped") }
-            capture.recordVersion(version)
-            return
-        }
-        readingPhoneClipboard = true
-        defer { readingPhoneClipboard = false }
-        let providers = board.itemProviders
-        guard !Task.isCancelled, board.changeCount == version else { return }
-        if ClipboardPaste.isPrivate(providers) {
-            if manually { notice = ClipRelayPreferences.localized("Private clipboard content was skipped") }
-            capture.recordVersion(version)
-            return
-        }
-        if providers.isEmpty {
-            guard UIApplication.shared.applicationState == .active else { return }
-            capture.recordVersion(version)
-            notice = ClipRelayPreferences.localized(manually ? "No clipboard content could be read." :
-                "Clipboard could not be read. Tap Paste to add it manually.")
-            return
-        }
-        var failures: [String] = []
-        var saved: [String] = []
-        defer { if !saved.isEmpty { reload() } }
-        for (index, provider) in providers.enumerated() {
-            let result: Result<Clip, Error>
-            do {
-                result = .success(try await ClipboardPaste.load(provider))
-            } catch {
-                result = .failure(error)
-            }
-            guard !Task.isCancelled, board.changeCount == version,
-                  manually || (!ClipRelayPreferences.paused && ClipRelayPreferences.phoneCapture.isEnabled()) else { return }
-            do {
-                saved.append(contentsOf: try save([result.get()]))
-            } catch {
-                let name = provider.suggestedName ?? String(format: ClipRelayPreferences.localized("Item %lld"), index + 1)
-                failures.append(name + " · " + ClipRelayPreferences.localized(error.localizedDescription))
-            }
-        }
-        capture.recordVersion(version)
-        if manually || !failures.isEmpty {
-            let message = ([String(format: ClipRelayPreferences.localized("Saved %lld items"), saved.count)] + failures).joined(separator: "\n")
-            showPhoneToast(message, clipID: saved.last)
-        } else if let id = saved.last {
-            showPhoneToast(String(format: ClipRelayPreferences.localized("Saved %lld items"), saved.count), clipID: id)
+        let result = await phoneClipboard.capture(manually: manually) { try save([$0]) }
+        defer { if result.savedAny { reload() } }
+        switch result.feedback {
+        case .notice(let message): notice = message
+        case .toast(let message, let id): showPhoneToast(message, clipID: id)
+        case nil: break
         }
     }
 
