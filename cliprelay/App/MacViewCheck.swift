@@ -23,6 +23,7 @@ enum MacViewCheck {
         try QA.testStorage(in: root.appendingPathComponent("storage"))
         try QA.testCloudConfiguration()
         try QA.testSyncSchedule()
+        try QA.testSyncRequest()
         try QA.testAppearancePreferences()
         guard SourceDevice.allCases.allSatisfy({
             NSImage(systemSymbolName: $0.symbol, accessibilityDescription: $0.title) != nil

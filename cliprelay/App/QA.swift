@@ -586,6 +586,25 @@ enum QA {
         print("PASS desktop retry timing, phone reconnect coalescing, and automatic work survives an overlapping manual sync")
     }
 
+    static func testSyncRequest() throws {
+        let selected = try Identity(secret: Data(repeating: 51, count: 32), name: "Selected").peer
+        let other = try Identity(secret: Data(repeating: 52, count: 32), name: "Other").peer
+        let peers = [selected, other]
+        let clip = Clip.text("Sync request")
+        let result = Exchange.SyncResult()
+        let offline = Exchange.SyncResult(unavailable: [selected.name])
+        let failed = Exchange.SyncResult(failures: [other.name], unavailable: [selected.name])
+        guard SyncRequest.item(clip, to: selected).recipients(in: peers) == [selected],
+              SyncRequest.item(clip, to: selected).recipients(in: [other]).isEmpty,
+              SyncRequest.item(clip, to: nil).recipients(in: peers) == peers,
+              SyncRequest.manual.recipients(in: peers) == peers,
+              result.feedback(for: .automatic) == nil, offline.feedback(for: .automatic) == nil,
+              offline.feedback(for: .manual) == ClipRelayPreferences.localized("Device or relay unavailable") + " · " + selected.name,
+              failed.feedback(for: .manual) == ClipRelayPreferences.localized("Pending") + " · " + other.name
+        else { throw RelayFailure.invalid }
+        print("PASS sync request scope and explicit feedback for unavailable recipients")
+    }
+
     static func testAppearancePreferences() throws {
         let suite = "ClipRelay.QA.Appearance.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else { throw RelayFailure.storage }

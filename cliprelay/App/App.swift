@@ -472,7 +472,7 @@ import Network
     }
 
     func sendStoredClip(_ id: String, to peer: Peer?, feedback: ((String) -> Void)? = nil) async {
-        do { await syncConfigured(try storedClip(id), to: peer, feedback: feedback) }
+        do { await synchronize(.item(try storedClip(id), to: peer), feedback: feedback) }
         catch { (feedback ?? { self.notice = $0 })(error.localizedDescription) }
     }
 
@@ -483,7 +483,7 @@ import Network
     }
 
     private func startQuietSync() {
-        Task { await syncConfigured(quietly: true) }
+        Task { await synchronize(.automatic) }
     }
 
     private var isSyncPaused: Bool {
@@ -494,8 +494,8 @@ import Network
         #endif
     }
 
-    func syncConfigured(_ clip: Clip? = nil, to destination: Peer? = nil, quietly: Bool = false,
-                        feedback: ((String) -> Void)? = nil) async {
+    func synchronize(_ request: SyncRequest, feedback: ((String) -> Void)? = nil) async {
+        let quietly = request.isAutomatic
         let deliver = feedback ?? { self.notice = $0 }
         guard !isSyncPaused else {
             if !quietly { deliver(ClipRelayPreferences.localized("已暂停记录与同步")) }
@@ -519,16 +519,16 @@ import Network
                 deliver(result.isEmpty ? warning : result + "\n" + warning)
             }
         }
-        if let clip {
+        if let clip = request.clip {
             do {
-                let recipients = try transfer.library.devices.peers().filter { destination == nil || destination?.id == $0.id }
+                let recipients = try request.recipients(in: transfer.library.devices.peers())
                 guard !recipients.isEmpty else { throw RelayFailure.unauthorized }
                 try transfer.queue(clip, to: recipients)
             }
             catch {report(error.localizedDescription);return}
         }
-        guard beginSync(retryWhenBusy: quietly || clip != nil) else {
-            if clip != nil && !quietly { report(ClipRelayPreferences.localized("Pending")) }
+        guard beginSync(retryWhenBusy: quietly || request.clip != nil) else {
+            if request.clip != nil { report(ClipRelayPreferences.localized("Pending")) }
             return
         }
         #if os(iOS)
@@ -543,31 +543,24 @@ import Network
             #endif
         }
         do {
-            if clip == nil { try? await transfer.refreshDirectory() }
+            if request.clip == nil { try? await transfer.refreshDirectory() }
             peers = try transfer.library.devices.peers()
-            let recipients = peers.filter { destination == nil || destination?.id == $0.id }
+            let recipients = request.recipients(in: peers)
             #if os(iOS)
             let pullPolicy = Exchange.LANPullPolicy.beforeDelivery
             #else
             let pullPolicy = quietly ? Exchange.LANPullPolicy.none : .afterDelivery
             #endif
-            guard let result = try await transfer.synchronize(recipients, sending: clip?.id, cloud: cloud, lanPull: pullPolicy)
+            guard let result = try await transfer.synchronize(recipients, sending: request.clip?.id, cloud: cloud, lanPull: pullPolicy)
             else { return }
-            let (routes, received, failures, unavailable) = (result.routes, result.received, result.failures, result.unavailable)
             #if os(iOS)
             if quietly { return }
-            if received > 0, failures.isEmpty, phoneToast?.clipID != nil { return }
+            if result.received > 0, result.failures.isEmpty, phoneToast?.clipID != nil { return }
             #endif
-            if !quietly || !routes.isEmpty || received > 0 || !failures.isEmpty {
-                if !failures.isEmpty {
-                    report(ClipRelayPreferences.localized("Pending") + " · " + failures.joined(separator: ", "))
-                } else if !quietly && !unavailable.isEmpty && routes.isEmpty && received == 0 {
-                    report(ClipRelayPreferences.localized("Device or relay unavailable") + " · " + unavailable.joined(separator: ", "))
-                } else {
-                    report("↑ \(routes.count)  ↓ \(received)  \(Set(routes).sorted().map(ClipRelayPreferences.localized).joined(separator: ", "))")
-                }
-            }
-        } catch {if !quietly {report(error.localizedDescription)}}
+            if let message = result.feedback(for: request) { report(message) }
+        } catch {
+            if !quietly { report(error.localizedDescription) }
+        }
     }
 }
 #if os(macOS)

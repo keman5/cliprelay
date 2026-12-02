@@ -510,7 +510,7 @@ struct MacSettingsPanel: View {
             Divider()
             row("手动同步", "重试待发内容并接收各已配对设备发来的内容") {
                 Button("立即同步") {
-                    Task { await model.syncConfigured(feedback: { model.showMacFeedback($0, at: "settings.syncNow") }) }
+                    Task { await model.synchronize(.manual, feedback: { model.showMacFeedback($0, at: "settings.syncNow") }) }
                 }
                 .disabled(model.busy || model.peers.isEmpty || model.macPauseUntil != nil)
                 .macFeedbackTarget("settings.syncNow")

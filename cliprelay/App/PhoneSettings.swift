@@ -23,7 +23,7 @@ struct PhoneConnection: View {
                     Divider()
                     HStack {
                         Button("Sync now") {
-                            Task { await model.syncConfigured() }
+                            Task { await model.synchronize(.manual) }
                         }
                             .disabled(model.busy || model.peers.isEmpty || paused)
                         Spacer()
@@ -59,7 +59,7 @@ struct PhonePeerInfo: View {
                     let clip = Clip.text("随贴同步测试")
                     testID = clip.id.uuidString
                     var feedback: String?
-                    await model.syncConfigured(clip, to: peer, feedback: { feedback = $0 })
+                    await model.synchronize(.item(clip, to: peer), feedback: { feedback = $0 })
                     if model.deliveryStates(for: clip.id.uuidString)[peer.id] == nil, let feedback { model.notice = feedback }
                 }
             } label: { Label("发送测试文字", systemImage: "paperplane") }
