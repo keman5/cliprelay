@@ -41,12 +41,11 @@ export default function App() {
   const [composerSession, setComposerSession] = useState(0);
 
   const [history, dispatchHistory] = useReducer(reduceHistoryView, initialHistoryView);
-  const { categoryTab, timelineKey, tagFilter, searchQuery, pageSize } = history;
+  const { categoryTab, timelineKey, tagFilter, searchQuery, pageSize, clearScope } = history;
 
   // UI Modals & Confirmation state
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState<boolean>(false);
-  const [confirmClearAll, setConfirmClearAll] = useState<boolean>(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const handleAuth = async (mode: AuthMode, username: string, password: string, remember: boolean) => {
@@ -62,6 +61,7 @@ export default function App() {
   const handleRegister = (username: string, password: string, remember: boolean) => handleAuth('register', username, password, remember);
   const handleLogout = async () => {
     if (!await logout()) return;
+    dispatchHistory({ type: 'cancelClear' });
     setIsAuthModalOpen(true);
   };
 
@@ -101,9 +101,10 @@ export default function App() {
   const handleDeleteItem = (itemId: string) => editAccount((account) => deleteClipboardItem(account, itemId));
 
   const handleClearAllConfirmed = async () => {
-    const change = await editAccount((account) => clearAllClipboardItems(account, categoryTab));
+    if (clearScope === null) return;
+    const change = await editAccount((account) => clearAllClipboardItems(account, clearScope));
     if (!change?.saved) return;
-    setConfirmClearAll(false);
+    dispatchHistory({ type: 'cancelClear' });
     dispatchHistory({ type: 'page', page: 1 });
   };
 
@@ -407,12 +408,14 @@ export default function App() {
                     {allItems.length > 0 && (
                       <>
                         <span className="text-neutral-300" aria-hidden="true">·</span>
-                        {confirmClearAll ? (
+                        {clearScope !== null ? (
                           <div className="inline-flex items-center gap-1.5">
                             <span className="text-xs text-red-600 font-medium">
-                              {categoryTab === 'ALL'
+                              {clearScope === 'ALL'
                                 ? '确定清空全部记录？'
-                                : `确定清空当前分类？`}
+                                : clearScope === 'FAVORITES'
+                                  ? '确定清空收藏记录？'
+                                  : '确定清空当前分类？'}
                             </span>
                             <button
                               type="button"
@@ -423,7 +426,7 @@ export default function App() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => setConfirmClearAll(false)}
+                              onClick={() => dispatchHistory({ type: 'cancelClear' })}
                               className="py-1 px-2 text-xs text-neutral-600 hover:bg-neutral-200 rounded transition-colors whitespace-nowrap"
                             >
                               取消
@@ -432,7 +435,7 @@ export default function App() {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setConfirmClearAll(true)}
+                            onClick={() => dispatchHistory({ type: 'requestClear' })}
                             className="py-1 px-2.5 text-xs font-medium text-neutral-600 hover:text-red-600 hover:bg-red-50 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                           >
                             <Trash2 className="w-3.5 h-3.5" />

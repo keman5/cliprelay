@@ -107,15 +107,15 @@ export function deleteClipboardItem(account: UserAccount, itemId: string): boole
   return account.items.length < before;
 }
 
+function matchesCategoryScope(item: ClipboardItem, category?: string): boolean {
+  if (!category || category === 'ALL') return true;
+  if (category === 'FAVORITES') return item.favorite;
+  return item.category === category;
+}
+
 export function clearAllClipboardItems(account: UserAccount, categoryFilter?: string): number {
   const before = account.items.length;
-  if (!categoryFilter || categoryFilter === 'ALL') {
-    account.items = [];
-  } else if (categoryFilter === 'FAVORITES') {
-    account.items = account.items.filter((it) => !it.favorite);
-  } else {
-    account.items = account.items.filter((it) => it.category !== categoryFilter);
-  }
+  account.items = account.items.filter((item) => !matchesCategoryScope(item, categoryFilter));
   return before - account.items.length;
 }
 
@@ -309,12 +309,7 @@ export function filterAndPaginateItems(
   const tagQuery = options.tagFilter.trim().toLowerCase();
 
   const filteredItems = items.filter((item) => {
-    // Category tab filter
-    if (options.categoryTab === 'FAVORITES') {
-      if (!item.favorite) return false;
-    } else if (options.categoryTab && options.categoryTab !== 'ALL') {
-      if (item.category !== options.categoryTab) return false;
-    }
+    if (!matchesCategoryScope(item, options.categoryTab)) return false;
 
     // Timeline filter
     if (options.timelineKey && options.timelineKey !== 'ALL') {

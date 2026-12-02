@@ -21,3 +21,13 @@ test('reset clears search, while signing in retains the search and page size', (
     pageSize: 5,
   });
 });
+
+test('clear confirmation stays tied to the selected category and ends when it changes', () => {
+  const view = { ...initialHistoryView, categoryTab: '代码' };
+  const pending = reduceHistoryView(view, { type: 'requestClear' });
+  assert.equal(pending.clearScope, '代码');
+  assert.equal(reduceHistoryView(pending, { type: 'filter', filters: { searchQuery: 'test' } }).clearScope, '代码');
+  assert.equal(reduceHistoryView(pending, { type: 'filter', filters: { categoryTab: 'ALL' } }).clearScope, null);
+  assert.equal(reduceHistoryView(pending, { type: 'replaceCategory', previous: '代码', category: '开发' }).clearScope, null);
+  assert.equal(reduceHistoryView(pending, { type: 'authenticate' }).clearScope, null);
+});
