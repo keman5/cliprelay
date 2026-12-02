@@ -475,7 +475,7 @@ struct MacClipTile: View {
         .clipShape(RoundedRectangle(cornerRadius: compact ? 7 : 9))
         .task(id: previewID) {
             guard let id = previewID, let imageLibrary, preview?.id != id else { return }
-            guard let image = await ClipAttachment.load(id, from: imageLibrary)?.thumbnail, !Task.isCancelled else { return }
+            guard let image = await ClipAttachment.load(id, from: imageLibrary.databaseURL)?.thumbnail, !Task.isCancelled else { return }
             preview = (id, image)
         }
     }
@@ -798,7 +798,7 @@ struct MacClipDetail: View {
             thumbnail = nil
             clip = try? model.storedClip(row.id)
             if let library = model.library, row.macKind == .image {
-                thumbnail = await ClipAttachment.load(row.id, from: library)?.thumbnail
+                thumbnail = await ClipAttachment.load(row.id, from: library.databaseURL)?.thumbnail
             }
         }
         .alert("Confirm deletion", isPresented: $confirming) {

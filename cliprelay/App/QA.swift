@@ -43,6 +43,7 @@ enum QA {
             try testOldLibraryMigration(in: dir.appendingPathComponent("original-library"))
             try testLibraryRollback(in: dir.appendingPathComponent("rollback"))
             try testSourceDevices(in: dir.appendingPathComponent("source-devices"))
+            try await testAttachmentReads(in: dir.appendingPathComponent("attachment-reads"))
             let lib=try Library(dir.appendingPathComponent("vault"))
             try testPages(in: dir.appendingPathComponent("page-tests"))
             let backup = dir.appendingPathComponent("phone.clipnote")
@@ -320,13 +321,32 @@ enum QA {
               (try? damaged.open(identity, peers: [identity.peer])) == nil,
               (try? oversized.validate()) == nil else { throw RelayFailure.invalid }
     }
+    private static let tinyPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGZ0AAAAASUVORK5CYII=")!
+
     private static func lanFixtures(origin: String) -> [Clip] {
-        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGZ0AAAAASUVORK5CYII=")!
-        return [
+        [
             Clip(name: "\(origin).rtf", type: "public.rtf", bytes: Data(#"{\rtf1 ClipRelay}"#.utf8), plain: "ClipRelay"),
-            Clip(name: "\(origin).png", type: "public.png", bytes: png),
+            Clip(name: "\(origin).png", type: "public.png", bytes: tinyPNG),
             Clip(name: "\(origin).bin", type: "public.data", bytes: Data(repeating: origin == "Mac" ? 65 : 66, count: Clip.limit)),
         ]
+    }
+
+    private static func testAttachmentReads(in dir: URL) async throws {
+        let library = try Library(dir)
+        let image = Clip(name: "Preview.png", type: "public.png", bytes: tinyPNG)
+        let id = image.id.uuidString
+        try library.save(image, source: "QA")
+        guard let attachment = await ClipAttachment.load(id, from: library.databaseURL),
+              attachment.thumbnail != nil, attachment.byteCount == image.bytes.count else {
+            throw RelayFailure.invalid
+        }
+        let writer = try Library(dir)
+        try writer.setExpiry(id, after: 0, now: .distantPast)
+        guard (try? library.clip(id)) == nil,
+              await ClipAttachment.load(id, from: library.databaseURL) == nil else {
+            throw RelayFailure.invalid
+        }
+        print("PASS read-only attachment previews respect expiry from another library connection")
     }
     private struct HubHistoryFixture {
         private let newest = "History before the client opened"

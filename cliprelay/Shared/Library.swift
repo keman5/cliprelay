@@ -4,6 +4,7 @@ import SQLite3
 final class Library {
     static let databaseFilename = "history.sqlite"
     let root: URL
+    var databaseURL: URL { root.appendingPathComponent(Self.databaseFilename) }
     private let database: SQLiteConnection
     private typealias Value = SQLiteConnection.Value
     let devices: PeerDirectory
@@ -271,9 +272,7 @@ final class Library {
         }
     }
     func clip(_ id: String) throws -> Clip {
-        let clip = try database.query("SELECT data,source_device FROM clips WHERE id=? AND (expires IS NULL OR expires > unixepoch())",
-                             [.text(id)], StoredClip.decode).first
-        guard let clip else { throw RelayFailure.invalid }
+        guard let clip = try StoredClip.read(id, from: database) else { throw RelayFailure.invalid }
         return clip
     }
 

@@ -28,7 +28,7 @@ struct HubHistoryStore {
 
     func publishedClip(_ id: UUID) throws -> Clip {
         let clip = try database.query("""
-            SELECT data,source_device FROM clips WHERE id=? AND (expires IS NULL OR expires > unixepoch())
+            SELECT \(StoredClip.columns) FROM clips WHERE id=? AND \(StoredClip.unexpired)
             AND id NOT IN (SELECT id FROM private_clips)
             AND NOT EXISTS (
                 SELECT 1 FROM clips AS duplicate WHERE duplicate.content_key=clips.content_key
@@ -101,13 +101,5 @@ struct HubHistoryStore {
     private func removeHubCopy(_ id: String, from hub: Peer) throws {
         try database.run("DELETE FROM hub_history WHERE hub=? AND id=?", [.text(hub.id), .text(id)])
         try database.run("DELETE FROM clips WHERE id=? AND received=1 AND id NOT IN (SELECT id FROM hub_history)", [.text(id)])
-    }
-}
-
-enum StoredClip {
-    static func decode(_ statement: OpaquePointer) throws -> Clip {
-        var clip = try Codec.read(Clip.self, SQLiteColumn.blob(statement, 0))
-        clip.sourceDevice = SQLiteColumn.optionalText(statement, 1) ?? clip.sourceDevice
-        return clip
     }
 }

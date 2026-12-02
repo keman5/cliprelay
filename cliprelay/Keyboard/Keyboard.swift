@@ -619,7 +619,7 @@ final class Keyboard: UIInputViewController {
             size.isHidden = true
             caption.addArrangedSubview(size)
             Task { [weak preview, weak size, weak content] in
-                guard let info = await ClipAttachment.load(id, from: library), let preview, let size else { return }
+                guard let info = await ClipAttachment.load(id, from: library.databaseURL), let preview, let size else { return }
                 preview.image = info.thumbnail.map { UIImage(cgImage: $0) } ?? UIImage(systemName: info.symbol)
                 size.text = info.formattedSize
                 size.isHidden = false

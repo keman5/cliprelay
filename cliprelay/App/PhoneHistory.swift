@@ -289,7 +289,7 @@ private struct PhoneTile: View {
         .clipShape(RoundedRectangle(cornerRadius: 7)).accessibilityHidden(true)
         .task(id: row.id) {
             guard row.kind == "Image", let library else { return }
-            let value = await ClipAttachment.load(row.id, from: library)
+            let value = await ClipAttachment.load(row.id, from: library.databaseURL)
             if !Task.isCancelled { attachment = value }
         }
     }

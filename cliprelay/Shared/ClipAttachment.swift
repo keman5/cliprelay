@@ -27,15 +27,19 @@ struct ClipAttachment {
 
     private static let previewQueue = DispatchQueue(label: "cc.macseek.cliprelay.thumbnails", qos: .userInitiated)
 
-    static func load(_ id: String, from library: Library, thumbnailLimit: Int = 144) async -> Self? {
-        await withCheckedContinuation { continuation in
+    static func load(_ id: String, from databaseURL: URL, thumbnailLimit: Int = 144) async -> Self? {
+        guard !Task.isCancelled else { return nil }
+        let attachment: Self? = await withCheckedContinuation { continuation in
             previewQueue.async {
-                let attachment = autoreleasepool {
-                    (try? library.clip(id)).map { Self($0, thumbnailLimit: thumbnailLimit) }
+                let attachment = autoreleasepool { () -> Self? in
+                    guard let reader = try? SQLiteConnection(databaseURL, readOnly: true),
+                          let clip = try? StoredClip.read(id, from: reader) else { return nil }
+                    return Self(clip, thumbnailLimit: thumbnailLimit)
                 }
                 continuation.resume(returning: attachment)
             }
         }
+        return Task.isCancelled ? nil : attachment
     }
 
     static func symbol(for clip: Clip) -> String {

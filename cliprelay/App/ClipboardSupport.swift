@@ -144,7 +144,7 @@ struct HistoryItemLabel: View {
         }
         .task(id: row.id) {
             guard isAttachment, let library else { return }
-            let loaded = await ClipAttachment.load(row.id, from: library)
+            let loaded = await ClipAttachment.load(row.id, from: library.databaseURL)
             guard !Task.isCancelled else { return }
             attachment = loaded
         }
