@@ -1,0 +1,34 @@
+# ClipNote 与随贴架构地图
+
+审计基于 `9f3fd6c`。仓库提供两种独立产品和一个供原生端使用的测试中继。它们分别维护账号、设备信任与中继凭据。
+
+```mermaid
+flowchart LR
+  Web[React 网页] --> API[ClipNote Worker]
+  API --> D1[(D1 账号和剪切板)]
+  Mac[Mac 工作区和菜单栏] --> Native[Swift 剪贴板与设备功能]
+  Phone[iOS 工作区] --> Native
+  Extensions[iOS 键盘和分享扩展] --> Native
+  Native --> SQLite[(本机或 App Group SQLite)]
+  Native --> Keychain[(设备密钥与中继凭据)]
+  Native --> LAN[Bonjour 和已配对设备]
+  Native --> Relay[ClipRelay Worker]
+  Relay --> R2[(限期保留的密文)]
+```
+
+| 范围 | 权威实现和状态所有权 | 运行或验证入口 |
+| --- | --- | --- |
+| 网页 UI 与会话 | `src/App.tsx` 和组件持有表单、筛选及交互状态。 `src/utils/useWorkspace.ts` 持有当前会话、写入串行化和服务端版本。 | `scripts/verify-browser.mjs` |
+| 网页领域与 API | `src/utils/clipboardLogic.ts` 定义条目编辑、分类、标签、时间线及限制。 `worker/index.ts` 执行网络入参、权限、状态码及并发控制。 `src/utils/api.ts` 处理浏览器请求。 | `npm run lint`、`npm test`、`scripts/verify-api.mjs` |
+| 网页持久化与配置 | D1 迁移负责表结构。Worker 用账号和版本保护批量写入。 `wrangler.jsonc` 定义运行绑定。 | 根目录 `build.sh`、`deploy.sh` |
+| 原生 UI 与主应用状态 | `App.swift` 中的主线程 `Model` 持有运行中的同步实例、页面投影和通知。Mac 工作区、菜单栏和 iOS 历史分别拥有各自的交互状态。 | `scripts/build.sh --mac-view-qa` 和 iOS UI tests |
+| 原生历史与缓存 | `Shared/Library.swift` 管理 SQLite 事务、迁移、排序、暂存和读缓存。App、键盘、分享扩展可各自打开同一 iOS App Group 库。 `Archive.swift` 负责备份格式。 | `App/QA.swift` 和 `App/MacViewCheck.swift` |
+| 原生协议与设备身份 | `Shared/Wire.swift` 拥有条目、配对与加密信封的数据契约。身份与中继凭据分别用 Keychain 保存。 | `scripts/verify.mjs`、`--network-qa` |
+| 原生传输与失败恢复 | `Shared/Transport.swift` 的 `Exchange` 运行局域网发现、配对、接力和回执。 `Library` 保留待发送工作。应用与扩展各自决定何时触发同步。 | `scripts/verify.mjs --local-only` 或 `--duplex-only` |
+| 原生权限与偏好 | 系统粘贴板、局域网、相机和键盘授权由系统控制。 `ClipRelayPreferences` 提供共享的 UserDefaults 存储和部分业务规则。 | `--keyboard-setup-qa`、`--history-ui-qa` |
+| 密文中继 | `cliprelay/cloud/relay.js` 处理 HTTP 和投递、读取授权。R2 拥有过期密文。 `cliprelay/cloud/wrangler.jsonc` 定义绑定。 | `cliprelay/cloud/deploy.sh`、`scripts/verify-cloud.mjs` |
+| 发布与工具 | `cliprelay/project.yml` 定义原生 target、签名和 Bundle ID。根目录 `scripts/build.sh` 是原生构建入口。项目内 `cliprelay/build.sh` 实现本地构建。 | 浏览器与 Apple 测试在后台执行 |
+
+依赖应从产品入口指向使用的领域能力和运行适配器。共享规则可被多个入口调用，原生扩展可依赖 `Shared`，运行框架和入口状态由各自适配器持有。网页与原生端分别演进数据格式。原生协议、既有备份、SQLite 迁移、网页 API、Cookie 和 D1 均有现有使用方。
+
+架构决策见 [决策记录](decisions.md)。待治理项和验证证据见 [进度](progress.md)。

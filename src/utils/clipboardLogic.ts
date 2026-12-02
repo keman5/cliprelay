@@ -20,10 +20,6 @@ export interface UserAccount {
   createdAt: string;
 }
 
-export interface ClipboardDatabase {
-  accounts: Record<string, UserAccount>;
-}
-
 export interface ValidationResult {
   valid: boolean;
   error?: string;
@@ -419,8 +415,4 @@ export function filterAndPaginateItems(
     totalPages,
     currentPage,
   };
-}
-
-export function createInitialDatabase(): ClipboardDatabase {
-  return { accounts: {} };
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   CornerDownLeft,
   Search,
@@ -12,12 +12,9 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import {
-  ClipboardDatabase,
   ClipboardItem,
   MAX_CONTENT_LENGTH,
   MAX_ITEMS_PER_ACCOUNT,
-  createInitialDatabase,
-  normalizeUsername,
   addClipboardItem,
   toggleFavoriteItem,
   deleteClipboardItem,
@@ -36,17 +33,12 @@ import { ClipboardItemRow } from './components/ClipboardItemRow';
 import { AuthModal } from './components/AuthModal';
 import { CategoryManagerModal } from './components/CategoryManagerModal';
 
-import { api, type SessionData } from './utils/api';
+import { useWorkspace } from './utils/useWorkspace';
 
 export default function App() {
-  const [db, setDb] = useState<ClipboardDatabase>(createInitialDatabase);
-  const [activeUserKey, setActiveUserKey] = useState<string | null>(null);
-  const [rememberMe, setRememberMe] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [networkError, setNetworkError] = useState<string | null>(null);
-  const busy = useRef(false);
-  const [saving, setSaving] = useState(false);
-  const revision = useRef(0);
+  const { session, loading, saving, networkError, authenticate, logout, editAccount } = useWorkspace();
+  const currentUser = session?.account ?? null;
+  const rememberMe = session?.remember ?? false;
 
   // Composer state
   const [composerContent, setComposerContent] = useState('');
@@ -73,77 +65,26 @@ export default function App() {
 
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const currentUser = activeUserKey ? db.accounts[activeUserKey] ?? null : null;
-
-  const applySession = (data: SessionData) => {
-    const key = normalizeUsername(data.account.username);
-    revision.current = data.revision;
-    setDb({ accounts: { [key]: data.account } });
-    setActiveUserKey(key);
-    setRememberMe(data.remember);
-    setNetworkError(null);
-  };
-
-  useEffect(() => {
-    api<SessionData | null>('/session').then((data) => {
-      if (data) applySession(data);
-    }).catch((error) => setNetworkError(error.message)).finally(() => setLoading(false));
-  }, []);
-
-  const saveDatabase = async (next: ClipboardDatabase): Promise<boolean> => {
-    if (!activeUserKey || busy.current) { setNetworkError('正在保存，请稍后再试'); return false; }
-    busy.current = true;
-    setSaving(true);
-    try {
-      const data = await api<{ revision: number }>('/workspace', {
-        method: 'PUT', body: JSON.stringify({ ...next.accounts[activeUserKey], revision: revision.current }),
-      });
-      revision.current = data.revision;
-      setDb(next);
-      setNetworkError(null);
-      return true;
-    } catch (error) {
-      setNetworkError(error instanceof Error ? error.message : '保存失败，请重试');
-      return false;
-    } finally { busy.current = false; setSaving(false); }
-  };
-
-  const mutateDb = async (updater: (draft: ClipboardDatabase) => void) => {
-    const clone = structuredClone(db);
-    updater(clone);
-    return saveDatabase(clone);
-  };
-
   const handleAuth = async (mode: 'login' | 'register', username: string, password: string, remember: boolean) => {
-    if (busy.current || loading) return { ok: false, error: '正在连接，请稍后再试' };
-    busy.current = true;
-    try {
-      const data = await api<SessionData>('/' + mode, { method: 'POST', body: JSON.stringify({ username, password, remember }) });
-      applySession(data);
+    const result = await authenticate(mode, username, password, remember);
+    if (result.ok) {
       setCategoryTab('ALL'); setTimelineKey('ALL'); setTagFilter(''); setPage(1);
       setComposerContent(''); setComposerTagsInput(''); setComposerNotice(null);
       setIsAuthModalOpen(false);
-      return { ok: true };
-    } catch (error) { return { ok: false, error: error instanceof Error ? error.message : '连接失败' }; }
-    finally { busy.current = false; }
+    }
+    return result;
   };
   const handleLogin = (username: string, password: string, remember: boolean) => handleAuth('login', username, password, remember);
   const handleRegister = (username: string, password: string, remember: boolean) => handleAuth('register', username, password, remember);
   const handleLogout = async () => {
-    if (busy.current) return;
-    busy.current = true;
-    try {
-      await api('/logout', { method: 'POST' });
-      setActiveUserKey(null); setDb(createInitialDatabase());
-      setComposerContent(''); setComposerTagsInput(''); setComposerNotice(null);
-      setIsAuthModalOpen(true);
-    } catch (error) { setNetworkError(error instanceof Error ? error.message : '退出失败'); }
-    finally { busy.current = false; }
+    if (!await logout()) return;
+    setComposerContent(''); setComposerTagsInput(''); setComposerNotice(null);
+    setIsAuthModalOpen(true);
   };
 
   // Clipboard Entry Creation
   const handleCreateEntry = async (overrideText?: string) => {
-    if (!currentUser || !activeUserKey) {
+    if (!currentUser) {
       setIsAuthModalOpen(true);
       return;
     }
@@ -154,27 +95,25 @@ export default function App() {
       .map((t) => t.trim())
       .filter(Boolean);
 
-    const clone: ClipboardDatabase = JSON.parse(JSON.stringify(db));
-    const account = clone.accounts[activeUserKey];
-    const result = addClipboardItem(account, {
+    const change = await editAccount((account) => addClipboardItem(account, {
       content: contentToSave,
       category: composerCategory,
       tags: rawTags,
-    });
-
+    }), (result) => result.ok);
+    if (!change) return;
+    const { result, saved } = change;
     if (!result.ok) {
       setComposerNotice({ type: 'error', text: result.error || '保存失败' });
       return;
     }
-
-    if (!await saveDatabase(clone)) return;
+    if (!saved) return;
     setComposerContent('');
     setComposerTagsInput('');
     setTimelineKey('ALL');
     setPage(1);
     setComposerNotice({
       type: 'success',
-      text: `已归档至「${result.item?.category}」（共 ${account.items.length} / ${MAX_ITEMS_PER_ACCOUNT} 条）`,
+      text: `已归档至「${result.item?.category}」（共 ${result.account?.items.length} / ${MAX_ITEMS_PER_ACCOUNT} 条）`,
     });
   };
 
@@ -226,89 +165,44 @@ export default function App() {
   };
 
   // Item Mutations
-  const handleToggleFavorite = (itemId: string) => {
-    if (!activeUserKey) return;
-    mutateDb((draft) => {
-      toggleFavoriteItem(draft.accounts[activeUserKey], itemId);
-    });
-  };
-
-  const handleDeleteItem = (itemId: string) => {
-    if (!activeUserKey) return;
-    mutateDb((draft) => {
-      deleteClipboardItem(draft.accounts[activeUserKey], itemId);
-    });
-  };
+  const handleToggleFavorite = (itemId: string) => editAccount((account) => toggleFavoriteItem(account, itemId));
+  const handleDeleteItem = (itemId: string) => editAccount((account) => deleteClipboardItem(account, itemId));
 
   const handleClearAllConfirmed = async () => {
-    if (!activeUserKey) return;
-    const saved = await mutateDb((draft) => {
-      clearAllClipboardItems(draft.accounts[activeUserKey], categoryTab);
-    });
-    if (!saved) return;
+    const change = await editAccount((account) => clearAllClipboardItems(account, categoryTab));
+    if (!change?.saved) return;
     setConfirmClearAll(false);
     setPage(1);
   };
 
-  const handleAddTag = (itemId: string, tag: string) => {
-    if (!activeUserKey) return;
-    mutateDb((draft) => {
-      addTagToItem(draft.accounts[activeUserKey], itemId, tag);
-    });
-  };
-
-  const handleRemoveTag = (itemId: string, tag: string) => {
-    if (!activeUserKey) return;
-    mutateDb((draft) => {
-      removeTagFromItem(draft.accounts[activeUserKey], itemId, tag);
-    });
-  };
-
-  const handleChangeItemCategory = (itemId: string, category: string) => {
-    if (!activeUserKey) return;
-    mutateDb((draft) => {
-      updateItemCategory(draft.accounts[activeUserKey], itemId, category);
-    });
-  };
+  const handleAddTag = (itemId: string, tag: string) => editAccount((account) => addTagToItem(account, itemId, tag));
+  const handleRemoveTag = (itemId: string, tag: string) => editAccount((account) => removeTagFromItem(account, itemId, tag));
+  const handleChangeItemCategory = (itemId: string, category: string) => editAccount((account) => updateItemCategory(account, itemId, category));
 
   // Category Management
   const handleAddCategory = async (name: string) => {
-    if (!activeUserKey) return { valid: false, error: '未登录' };
-    const clone: ClipboardDatabase = JSON.parse(JSON.stringify(db));
-    const res = addCategory(clone.accounts[activeUserKey], name);
-    if (res.valid) {
-      if (!await saveDatabase(clone)) return { valid: false, error: '保存失败，请查看页面提示后重试' };
-    }
-    return res;
+    const change = await editAccount((account) => addCategory(account, name), (result) => result.valid);
+    if (!change) return { valid: false, error: '未登录' };
+    if (change.result.valid && !change.saved) return { valid: false, error: '保存失败，请查看页面提示后重试' };
+    return change.result;
   };
 
   const handleRenameCategory = async (oldName: string, newName: string) => {
-    if (!activeUserKey) return { valid: false, error: '未登录' };
-    const clone: ClipboardDatabase = JSON.parse(JSON.stringify(db));
-    const res = renameCategory(clone.accounts[activeUserKey], oldName, newName);
-    if (res.valid) {
-      if (!await saveDatabase(clone)) return { valid: false, error: '保存失败，请查看页面提示后重试' };
-      if (categoryTab === oldName) {
-        setCategoryTab(newName.trim());
-      }
-      if (composerCategory === oldName) {
-        setComposerCategory(newName.trim());
-      }
+    const change = await editAccount((account) => renameCategory(account, oldName, newName), (result) => result.valid);
+    if (!change) return { valid: false, error: '未登录' };
+    if (change.result.valid) {
+      if (!change.saved) return { valid: false, error: '保存失败，请查看页面提示后重试' };
+      if (categoryTab === oldName) setCategoryTab(newName.trim());
+      if (composerCategory === oldName) setComposerCategory(newName.trim());
     }
-    return res;
+    return change.result;
   };
 
   const handleDeleteCategory = (name: string) => {
-    if (!activeUserKey) return;
-    mutateDb((draft) => {
-      deleteCategory(draft.accounts[activeUserKey], name);
-    });
-    if (categoryTab === name) {
-      setCategoryTab('ALL');
-    }
-    if (composerCategory === name) {
-      setComposerCategory('未分类');
-    }
+    if (!currentUser) return;
+    void editAccount((account) => deleteCategory(account, name));
+    if (categoryTab === name) setCategoryTab('ALL');
+    if (composerCategory === name) setComposerCategory('未分类');
   };
 
   // Compute derived data
