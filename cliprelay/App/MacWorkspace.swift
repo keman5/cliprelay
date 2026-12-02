@@ -309,15 +309,14 @@ struct MacWorkspaceFocus: NSViewRepresentable {
 }
 
 struct MacAppearance: ViewModifier {
-    @AppStorage("ui.language") private var language = "system"
-    @AppStorage("ui.theme") private var theme = "system"
+    @AppStorage(ClipRelayPreferences.languageKey) private var language = ClipRelayPreferences.systemLanguage
+    @AppStorage(ClipRelayPreferences.themeKey) private var theme = ClipRelayPreferences.Theme.system
     @Environment(\.colorScheme) private var systemScheme
 
     func body(content: Content) -> some View {
-        let locale = language == "system" ? ClipRelayPreferences.match(Locale.preferredLanguages) : language
-        let scheme: ColorScheme? = theme == "light" ? .light : theme == "dark" ? .dark : nil
+        let scheme = theme.preferredColorScheme
         content
-            .environment(\.locale, Locale(identifier: locale))
+            .environment(\.locale, ClipRelayPreferences.interfaceLocale(for: language))
             .environment(\.colorScheme, scheme ?? systemScheme)
             .preferredColorScheme(scheme)
     }

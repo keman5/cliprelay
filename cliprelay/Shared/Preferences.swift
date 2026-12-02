@@ -1,6 +1,14 @@
 import Foundation
 
 enum ClipRelayPreferences {
+    enum Theme: String {
+        case system, light, dark
+
+        static func read(from store: UserDefaults = ClipRelayPreferences.defaults) -> Self {
+            store.string(forKey: themeKey).flatMap(Self.init(rawValue:)) ?? .system
+        }
+    }
+
     struct Toggle {
         let key: String
         let defaultValue: Bool
@@ -37,6 +45,9 @@ enum ClipRelayPreferences {
     static let phoneHistoryLock = Toggle("phone.historyLock")
     static let macHistoryLock = Toggle("mac.requireBiometrics")
 
+    static let themeKey = "ui.theme"
+    static let languageKey = "ui.language"
+    static let systemLanguage = "system"
     static let locales = ["en", "zh-Hans", "zh-Hant", "ja", "ko", "de", "fr", "es"]
     static let defaults: UserDefaults = {
         #if os(iOS)
@@ -46,14 +57,8 @@ enum ClipRelayPreferences {
         #endif
     }()
 
-    static var language: String {
-        get { defaults.string(forKey: "ui.language") ?? "system" }
-        set { defaults.set(newValue, forKey: "ui.language") }
-    }
-
-    static var theme: String {
-        get { defaults.string(forKey: "ui.theme") ?? "system" }
-        set { defaults.set(newValue, forKey: "ui.theme") }
+    static func interfaceLocale(for language: String) -> Locale {
+        Locale(identifier: language == systemLanguage ? match(Locale.preferredLanguages) : language)
     }
 
     #if os(macOS)
@@ -174,7 +179,10 @@ enum ClipRelayPreferences {
         return "en"
     }
 
-    static var resolvedLanguage: String { language == "system" ? match(Locale.preferredLanguages) : match([language]) }
+    static var resolvedLanguage: String {
+        let language = defaults.string(forKey: languageKey) ?? systemLanguage
+        return match(language == systemLanguage ? Locale.preferredLanguages : [language])
+    }
 
     static func localized(_ key: String) -> String {
         guard let path = Bundle.main.path(forResource: resolvedLanguage, ofType: "lproj"),

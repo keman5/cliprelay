@@ -24,8 +24,10 @@ struct Home: View {
     @State private var authenticating = false
     @State private var lockGeneration = 0
     @State private var tab = 0
-    @State private var language = ClipRelayPreferences.language
-    @State private var theme = ClipRelayPreferences.theme
+    @AppStorage(ClipRelayPreferences.languageKey, store: ClipRelayPreferences.defaults)
+    private var language = ClipRelayPreferences.systemLanguage
+    @AppStorage(ClipRelayPreferences.themeKey, store: ClipRelayPreferences.defaults)
+    private var theme = ClipRelayPreferences.Theme.system
     @AppStorage("setupGuide.dismissed") private var guideDismissed = false
     @State private var showingGuide = false
     @AppStorage("keyboard.capturesClipboard", store: ClipRelayPreferences.defaults) private var keyboardCapture = false
@@ -78,10 +80,8 @@ struct Home: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: OpenClipHistory.request)) { _ in openRequestedHistory() }
         .tint(.indigo)
-        .environment(\.locale, Locale(identifier: language == "system" ? ClipRelayPreferences.match(Locale.preferredLanguages) : language))
-        .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
-        .onChange(of: language) { _, value in ClipRelayPreferences.language = value }
-        .onChange(of: theme) { _, value in ClipRelayPreferences.theme = value }
+        .environment(\.locale, ClipRelayPreferences.interfaceLocale(for: language))
+        .preferredColorScheme(theme.preferredColorScheme)
         .onChange(of: phase) { _, value in
             if value == .background {
                 lockGeneration += 1
@@ -168,17 +168,8 @@ struct Home: View {
 
     private var appearanceSettings: some View {
         Section("Appearance") {
-            Picker("Language", selection:$language) {
-                Text("System").tag("system")
-                ForEach(ClipRelayPreferences.locales, id:\.self) { tag in
-                    Text(Locale(identifier:tag).localizedString(forIdentifier:tag) ?? tag).tag(tag)
-                }
-            }
-            Picker("Appearance", selection:$theme) {
-                Text("System").tag("system")
-                Text("Light").tag("light")
-                Text("Dark").tag("dark")
-            }
+            InterfaceLanguagePicker(language: $language)
+            InterfaceThemePicker(theme: $theme)
         }
     }
 

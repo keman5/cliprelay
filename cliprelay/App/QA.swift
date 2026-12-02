@@ -409,6 +409,25 @@ enum QA {
         throw RelayFailure.invalid
     }
 
+    static func testAppearancePreferences() throws {
+        let suite = "ClipRelay.QA.Appearance.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { throw RelayFailure.storage }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let themeKey = "ui.theme"
+        guard ClipRelayPreferences.Theme.read(from: defaults) == .system else { throw RelayFailure.invalid }
+        for (raw, appearance) in [("light", ClipRelayPreferences.Theme.light), ("dark", .dark),
+                                  ("system", .system), ("unknown", .system)] {
+            defaults.set(raw, forKey: themeKey)
+            guard ClipRelayPreferences.Theme.read(from: defaults) == appearance else { throw RelayFailure.invalid }
+        }
+        guard ClipRelayPreferences.interfaceLocale(for: "fr-CA").identifier == Locale(identifier: "fr-CA").identifier,
+              ClipRelayPreferences.match(["fr-CA"]) == "fr",
+              ClipRelayPreferences.match(["zh_Hant_TW"]) == "zh-Hant",
+              ClipRelayPreferences.match(["zh-CN"]) == "zh-Hans",
+              ClipRelayPreferences.match(["pl-PL"]) == "en" else { throw RelayFailure.invalid }
+        print("PASS stored appearance values and regional language matching")
+    }
+
     static func testSourceDevices(in dir: URL) throws {
         guard SourceDevice.macModel("Mac16,10", hasInternalBattery: false) == .macMini,
               SourceDevice.macModel("Mac16,8", hasInternalBattery: true) == .macBook,

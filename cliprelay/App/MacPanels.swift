@@ -370,8 +370,8 @@ struct MacSettingsPanel: View {
 
     @ObservedObject var model: Model
     let group: Group
-    @AppStorage("ui.language") private var language = "system"
-    @AppStorage("ui.theme") private var theme = "system"
+    @AppStorage(ClipRelayPreferences.languageKey) private var language = ClipRelayPreferences.systemLanguage
+    @AppStorage(ClipRelayPreferences.themeKey) private var theme = ClipRelayPreferences.Theme.system
     @AppStorage(ClipRelayPreferences.macMenuBarIcon) private var menuBarIcon: Bool
     @AppStorage(ClipRelayPreferences.macDockIcon) private var dockIcon: Bool
     @AppStorage(ClipRelayPreferences.macSyncSound) private var sound: Bool
@@ -476,20 +476,11 @@ struct MacSettingsPanel: View {
             }
             Divider()
             row("语言", "设置界面语言") {
-                Picker("Language", selection: $language) {
-                    Text("System").tag("system")
-                    ForEach(ClipRelayPreferences.locales, id: \.self) { tag in
-                        Text(Locale(identifier: tag).localizedString(forIdentifier: tag) ?? tag).tag(tag)
-                    }
-                }.labelsHidden().fixedSize()
+                InterfaceLanguagePicker(language: $language).labelsHidden().fixedSize()
             }
             Divider()
             row("外观", "选择浅色、深色或跟随系统") {
-                Picker("Appearance", selection: $theme) {
-                    Text("System").tag("system")
-                    Text("Light").tag("light")
-                    Text("Dark").tag("dark")
-                }.labelsHidden().fixedSize()
+                InterfaceThemePicker(theme: $theme).labelsHidden().fixedSize()
             }
         }.panelCard()
     }

@@ -64,10 +64,10 @@ final class Keyboard: UIInputViewController {
         hint = ""
         library = hasFullAccess && !ClipRelayPreferences.phoneHistoryLock.isEnabled() ? try? Library(Library.directory()) : nil
         if ClipRelayPreferences.phoneHistoryLock.isEnabled() { hint = localize("Unlock history in ClipRelay") }
-        switch ClipRelayPreferences.theme {
-        case "light": overrideUserInterfaceStyle = .light
-        case "dark": overrideUserInterfaceStyle = .dark
-        default:
+        switch ClipRelayPreferences.Theme.read() {
+        case .light: overrideUserInterfaceStyle = .light
+        case .dark: overrideUserInterfaceStyle = .dark
+        case .system:
             switch textDocumentProxy.keyboardAppearance {
             case .dark: overrideUserInterfaceStyle = .dark
             case .light: overrideUserInterfaceStyle = .light

@@ -9,10 +9,10 @@ final class Share: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        switch ClipRelayPreferences.theme {
-        case "light": overrideUserInterfaceStyle = .light
-        case "dark": overrideUserInterfaceStyle = .dark
-        default: break
+        switch ClipRelayPreferences.Theme.read() {
+        case .light: overrideUserInterfaceStyle = .light
+        case .dark: overrideUserInterfaceStyle = .dark
+        case .system: break
         }
         view.backgroundColor = .systemBackground
         status.font = .preferredFont(forTextStyle: .body)

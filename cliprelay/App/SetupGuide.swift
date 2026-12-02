@@ -20,7 +20,7 @@ struct KeyboardStartupOptions: View {
 
 struct SetupGuide: View {
     @ObservedObject var model: Model
-    @Binding var theme: String
+    @Binding var theme: ClipRelayPreferences.Theme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var phase
@@ -97,11 +97,7 @@ struct SetupGuide: View {
         Section("Keyboard preferences") {
             Label("Keyboard and Full Access verified", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             KeyboardStartupOptions()
-            Picker("Appearance", selection: $theme) {
-                Text("System").tag("system")
-                Text("Light").tag("light")
-                Text("Dark").tag("dark")
-            }
+            InterfaceThemePicker(theme: $theme)
             Button("Continue to Mac pairing") { stage = .pairing }
         }
     }
