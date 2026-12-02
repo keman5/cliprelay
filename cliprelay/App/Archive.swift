@@ -83,15 +83,21 @@ enum ClipArchive {
     private static func integer(_ data: Data) -> Int { data.reduce(0) { ($0 << 8) | Int($1) } }
 
     static func export(_ library: Library, password: String, to url: URL) throws {
-        let records = try library.archiveIDs()
-        let phrases = Array(try library.phrases.list(limit: PhraseStore.capacity).reversed())
-        let count = records.count + phrases.count
-        guard count <= maximumRecords else { throw Failure.invalid }
         var salt = Data(count: 16)
         guard salt.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) })
                 == errSecSuccess else { throw RelayFailure.storage }
-        let header = magic + salt + number(count)
         let key = try derive(password, salt: salt)
+        try library.withArchiveSnapshot(includePhrases: true) { entries, phrases, loadClip in
+            try write(entries, phrases: phrases.reversed(), loadClip: loadClip, key: key, salt: salt, to: url)
+        }
+    }
+
+    private static func write(_ records: [Library.ArchiveEntry], phrases: [SavedPhrase],
+                              loadClip: (Library.ArchiveEntry) throws -> Clip,
+                              key: SymmetricKey, salt: Data, to url: URL) throws {
+        let count = records.count + phrases.count
+        guard count <= maximumRecords else { throw Failure.invalid }
+        let header = magic + salt + number(count)
         guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
             throw RelayFailure.storage
         }
@@ -109,8 +115,7 @@ enum ClipArchive {
                 plaintext = try Codec.pack(Record(clip: clip, source: "Keyboard", pinned: true, phrase: p))
             } else {
                 let entry = records[index]
-                var clip = try library.clip(entry.id)
-                clip.date = entry.captured
+                let clip = try loadClip(entry)
                 plaintext = try Codec.pack(Record(clip: clip, source: entry.source, pinned: entry.pinned))
             }
             guard plaintext.count <= recordLimit,

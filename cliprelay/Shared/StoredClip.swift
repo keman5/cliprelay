@@ -23,6 +23,10 @@ enum StoredClip {
                            [.text(id)], decode).first
     }
 
+    static func readForExport(_ id: String, from database: SQLiteConnection) throws -> Clip? {
+        try database.query("SELECT \(columns) FROM clips WHERE id=?", [.text(id)], decode).first
+    }
+
     static func decode(_ statement: OpaquePointer) throws -> Clip {
         var clip = try decodePayload(statement)
         clip.sourceDevice = SQLiteColumn.optionalText(statement, 1) ?? clip.sourceDevice

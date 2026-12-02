@@ -175,13 +175,35 @@ final class Library {
         try HistoryReader.search(at: root.appendingPathComponent(databaseFilename), for: search)
     }
 
-    func archiveIDs() throws -> [(id: String, source: String, pinned: Bool, captured: Date)] {
+    struct ArchiveEntry {
+        let id: String
+        let source: String
+        let pinned: Bool
+        let captured: Date
+    }
+
+    func withArchiveSnapshot<Result>(
+        includePhrases: Bool = false,
+        _ export: ([ArchiveEntry], [SavedPhrase], (ArchiveEntry) throws -> Clip) throws -> Result
+    ) throws -> Result {
         try purgeExpired()
-        return try database.query("SELECT id, source, history_pinned, captured FROM clipboard_history ORDER BY history_rowid") {
-            (SQLiteColumn.text($0, 0), SQLiteColumn.text($0, 1), sqlite3_column_int($0, 2) != 0,
-             Date(timeIntervalSince1970: sqlite3_column_double($0, 3)))
+        let reader = try SQLiteConnection(databaseURL, readOnly: true)
+        return try reader.readSnapshot {
+            let entries = try reader.query("SELECT id, source, history_pinned, captured FROM clipboard_history ORDER BY history_rowid") {
+                ArchiveEntry(id: SQLiteColumn.text($0, 0), source: SQLiteColumn.text($0, 1),
+                             pinned: sqlite3_column_int($0, 2) != 0,
+                             captured: Date(timeIntervalSince1970: sqlite3_column_double($0, 3)))
+            }
+            let phrases = includePhrases ? try PhraseStore(database: reader).list(limit: PhraseStore.capacity) : []
+            return try export(entries, phrases) { entry in
+                // The snapshot selected only visible records at its start.
+                guard var clip = try StoredClip.readForExport(entry.id, from: reader) else { throw RelayFailure.invalid }
+                clip.date = entry.captured
+                return clip
+            }
         }
     }
+
     func importArchive(_ records: [(clip: Clip, source: String, pinned: Bool)], phrases: [SavedPhrase] = [], sendToPeers: Bool = false) throws -> Int {
         return try database.write {
             if sendToPeers, try devices.peers().isEmpty { throw RelayFailure.unauthorized }

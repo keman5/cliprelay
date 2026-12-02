@@ -122,12 +122,14 @@ enum MacHistoryAuthentication {
 
 extension Library {
     func exportText(to url: URL, sensitive: Bool, codes: Bool) throws {
-        let data = try archiveIDs().map { record in
-            let clip = try clip(record.id)
-            let value = clip.text ?? clip.name
-            let protected = HistoryPrivacy.masksSummary(value, sensitive: sensitive, codes: codes)
-            return "[\(record.captured.ISO8601Format())] \(record.source) · \(protected ? "******" : value)"
-        }.joined(separator: "\n")
+        let data = try withArchiveSnapshot { entries, _, loadClip in
+            try entries.map { entry in
+                let clip = try loadClip(entry)
+                let value = clip.text ?? clip.name
+                let protected = HistoryPrivacy.masksSummary(value, sensitive: sensitive, codes: codes)
+                return "[\(entry.captured.ISO8601Format())] \(entry.source) · \(protected ? "******" : value)"
+            }.joined(separator: "\n")
+        }
         try Data(data.utf8).write(to: url, options: .atomic)
     }
 }

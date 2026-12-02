@@ -471,6 +471,7 @@ enum QA {
         guard services == [LANDiscovery.serviceType] else { throw RelayFailure.invalid }
         print("PASS the packaged Bonjour permission and discovery service agree")
         try ClipArchive.selfCheck(in: dir.appendingPathComponent("archive"))
+        try testArchiveSnapshot(in: dir.appendingPathComponent("archive-snapshot"))
         print("PASS encrypted archives restore and replay, reject damage, and decode the legacy format")
         try testOldLibraryMigration(in: dir.appendingPathComponent("original-library"))
         try testHistoryDuplicates(in: dir.appendingPathComponent("duplicates"))
@@ -480,6 +481,37 @@ enum QA {
         try testPhraseStore(in: dir.appendingPathComponent("phrases"))
         try testSourceDevices(in: dir.appendingPathComponent("source-devices"))
         try testPages(in: dir.appendingPathComponent("pages"))
+    }
+
+    private static func testArchiveSnapshot(in dir: URL) throws {
+        let library = try Library(dir)
+        let writer = try Library(dir)
+        let original = Clip.text("Original content")
+        let other = Clip.text("Later content")
+        let phrase = SavedPhrase(text: "Original phrase")
+        try library.save(original, source: "QA")
+        try library.pin(original.id.uuidString)
+        try library.phrases.save(phrase)
+        try library.withArchiveSnapshot(includePhrases: true) { entries, phrases, loadClip in
+            try writer.delete(original.id.uuidString)
+            try writer.phrases.delete(phrase.id)
+            try writer.save(other, source: "QA")
+            guard entries.count == 1, let entry = entries.first, entry.pinned, phrases == [phrase],
+                  try loadClip(entry).text == original.text, try loadClip(entry).date == entry.captured
+            else { throw RelayFailure.invalid }
+        }
+        guard try library.page().map(\.id) == [other.id.uuidString], try library.phrases.count() == 0
+        else { throw RelayFailure.invalid }
+        print("PASS history export has a consistent snapshot across a concurrent deletion")
+
+        let secret = Clip.text("password: export-qa")
+        try library.save(secret, source: "QA")
+        let textURL = dir.appendingPathComponent("history.txt")
+        try library.exportText(to: textURL, sensitive: true, codes: true)
+        let exported = try String(contentsOf: textURL, encoding: .utf8)
+        guard exported.contains("Later content"), exported.contains("******"),
+              !exported.contains("export-qa"), !exported.contains("Original content") else { throw RelayFailure.invalid }
+        print("PASS plaintext export reads current history and masks sensitive entries")
     }
 
     private static func testPages(in dir: URL) throws {
@@ -899,7 +931,7 @@ enum QA {
         try reopened.saveCopies([recopy], source: "Safari")
         guard let row = try library.page().first, row.source == "Safari", row.pinned,
               try library.page().count == 1, try library.hubHistory().first?.captured == recopy.date,
-              try library.archiveIDs().first?.captured == recopy.date, try library.usage().entries == 1 else {
+              try library.withArchiveSnapshot({ entries, _, _ in entries.first?.captured }) == recopy.date, try library.usage().entries == 1 else {
             print("FAIL recopy should update the source and timestamp in history and exports")
             throw RelayFailure.invalid
         }
