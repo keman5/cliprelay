@@ -2,6 +2,29 @@ import XCTest
 import UIKit
 
 final class HistoryUITests: XCTestCase {
+    @MainActor func testPauseAndResumeFromDevices() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--history-ui-qa", "--fixture-history", "-AppleLanguages", "(en)",
+                               "-setupGuide.dismissed", "YES", "-ui.language", "en"]
+        app.launch()
+        app.tabBars.buttons["Devices"].tap()
+
+        let pause = app.buttons["Pause for 15 minutes"]
+        let resume = app.buttons["Resume clipboard capture and sync"]
+        if resume.exists { resume.tap() }
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        pause.tap()
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["Devices"].tap()
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        resume.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+    }
+
     @MainActor func testShorteningHistoryRetentionRequiresConfirmation() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -276,7 +276,7 @@ struct MenuContent: View {
         HStack(spacing: 8) {
             TimelineView(.periodic(from: .now, by: 2)) { context in
                 let nearby = model.macNearbyPeers
-                let pauseUntil = model.macPauseUntil.flatMap { $0 > context.date ? $0 : nil }
+                let pauseUntil = ClipRelayPreferences.activePauseDeadline(model.macPauseUntil, at: context.date)
                 VStack(alignment: .leading, spacing: 3) {
                     if model.peers.isEmpty {
                         Button { pairing = true } label: {
@@ -300,7 +300,7 @@ struct MenuContent: View {
                 .lineLimit(1)
             }
             Spacer()
-            let paused = model.macPauseUntil.map { $0 > Date() } ?? false
+            let paused = ClipRelayPreferences.activePauseDeadline(model.macPauseUntil) != nil
             Menu {
                 if !paused {
                     Button("Pause for 15 minutes") { model.setMacPaused(true) }

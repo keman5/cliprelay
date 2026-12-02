@@ -3,11 +3,12 @@ import SwiftUI
 
 struct PhoneConnection: View {
     @ObservedObject var model: Model
-    @AppStorage("clipboard.pauseUntil", store: ClipRelayPreferences.defaults) private var pauseUntil: Double = 0
+    @AppStorage(ClipRelayPreferences.clipboardPauseKey, store: ClipRelayPreferences.defaults) private var pauseTimestamp = 0.0
     var body: some View {
         Section("Sync") {
             TimelineView(.periodic(from: .now, by: 2)) { context in
-                let paused = pauseUntil > context.date.timeIntervalSince1970
+                let pauseUntil = ClipRelayPreferences.activePauseDeadline(Date(timeIntervalSince1970: pauseTimestamp), at: context.date)
+                let paused = pauseUntil != nil
                 let nearby = Set(model.transfer?.discovered() ?? [])
                 VStack(alignment: .leading, spacing: 12) {
                     Label {
@@ -16,8 +17,8 @@ struct PhoneConnection: View {
                     if let route = model.phoneRoute {
                         Text("Last transfer: \(ClipRelayPreferences.localized(route))").font(.footnote).foregroundStyle(.secondary)
                     }
-                    if paused {
-                        Text("Paused until \(Date(timeIntervalSince1970: pauseUntil), format: .dateTime.hour().minute())").font(.footnote)
+                    if let pauseUntil {
+                        Text("Paused until \(pauseUntil, format: .dateTime.hour().minute())").font(.footnote)
                     }
                     Divider()
                     HStack {
@@ -27,8 +28,7 @@ struct PhoneConnection: View {
                             .disabled(model.busy || model.peers.isEmpty || paused)
                         Spacer()
                         Button(paused ? "Resume clipboard capture and sync" : "Pause for 15 minutes") {
-                            ClipRelayPreferences.updateCaptureBaselines(version: UIPasteboard.general.changeCount, pausing: !paused)
-                            pauseUntil = paused ? 0 : Date.now.addingTimeInterval(900).timeIntervalSince1970
+                            ClipRelayPreferences.setPhoneClipboardPaused(!paused, version: UIPasteboard.general.changeCount)
                         }
                     }.buttonStyle(.borderless)
                 }.padding(.vertical, 4)

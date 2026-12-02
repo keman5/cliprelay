@@ -61,7 +61,7 @@ import Network
         #if os(macOS)
         self.clipboardSettings = clipboardSettings
         lastTransferRoute = clipboardSettings.string(forKey: "mac.lastTransferRoute")
-        macPauseUntil = clipboardSettings.object(forKey: "clipboard.pauseUntil") as? Date
+        macPauseUntil = ClipRelayPreferences.pauseDeadline(in: clipboardSettings)
         #endif
         #if DEBUG
         if QA.active {return}
@@ -110,8 +110,7 @@ import Network
             #if os(macOS)
             changeCount = NSPasteboard.general.changeCount
             let x = Exchange(try Library(Library.directory()), try Identity.load(name: name), transferAllowed: {
-                guard let until = clipboardSettings.object(forKey: "clipboard.pauseUntil") as? Date else { return true }
-                return until <= .now
+                ClipRelayPreferences.activePauseDeadline(ClipRelayPreferences.pauseDeadline(in: clipboardSettings)) == nil
             })
             #else
             let x = Exchange(try Library(Library.directory()), try Identity.load(name: name), transferAllowed: { !ClipRelayPreferences.paused })
@@ -467,16 +466,14 @@ import Network
     }
 
     func setMacPaused(_ paused: Bool, in clipboard: NSPasteboard = .general, at now: Date = .now) {
-        let until = paused ? now.addingTimeInterval(15 * 60) : nil
         changeCount = clipboard.changeCount
-        clipboardSettings.set(until, forKey: "clipboard.pauseUntil")
-        macPauseUntil = until
+        macPauseUntil = ClipRelayPreferences.setClipboardPaused(paused, in: clipboardSettings, at: now)
     }
 
     func newClipboardVersion(in clipboard: NSPasteboard, at now: Date = .now) -> Int? {
         let version = clipboard.changeCount
         if let until = macPauseUntil {
-            if until <= now { setMacPaused(false, in: clipboard, at: now) }
+            if ClipRelayPreferences.activePauseDeadline(until, at: now) == nil { setMacPaused(false, in: clipboard, at: now) }
             else { changeCount = version }
             return nil
         }

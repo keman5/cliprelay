@@ -63,7 +63,31 @@ enum ClipRelayPreferences {
         newHours > 0 && (currentHours == 0 || newHours < currentHours)
     }
 
-    static var paused: Bool { defaults.double(forKey: "clipboard.pauseUntil") > Date.now.timeIntervalSince1970 }
+    static let clipboardPauseKey = "clipboard.pauseUntil"
+
+    static func pauseDeadline(in store: UserDefaults = defaults) -> Date? {
+        #if os(macOS)
+        return store.object(forKey: clipboardPauseKey) as? Date
+        #else
+        return Date(timeIntervalSince1970: store.double(forKey: clipboardPauseKey))
+        #endif
+    }
+
+    static func activePauseDeadline(_ deadline: Date?, at now: Date = .now) -> Date? {
+        deadline.flatMap { $0 > now ? $0 : nil }
+    }
+
+    static func setClipboardPaused(_ paused: Bool, in store: UserDefaults = defaults, at now: Date = .now) -> Date? {
+        let deadline = paused ? now.addingTimeInterval(15 * 60) : nil
+        #if os(macOS)
+        store.set(deadline, forKey: clipboardPauseKey)
+        #else
+        store.set(deadline?.timeIntervalSince1970 ?? 0, forKey: clipboardPauseKey)
+        #endif
+        return deadline
+    }
+
+    static var paused: Bool { activePauseDeadline(pauseDeadline()) != nil }
     #if os(iOS)
     static let phoneCaptureKey = "phone.captureVersion"
     static let keyboardCaptureKey = "keyboard.pasteboardVersion"
@@ -73,15 +97,16 @@ enum ClipRelayPreferences {
         defaults.set(enabled, forKey: phoneCapture.key)
     }
 
-    static func updateCaptureBaselines(version: Int, pausing: Bool, store: UserDefaults = defaults) {
+    static func setPhoneClipboardPaused(_ paused: Bool, version: Int, in store: UserDefaults = defaults, at now: Date = .now) {
         for key in [phoneCaptureKey, keyboardCaptureKey] {
             store.set(version, forKey: key)
-            store.set(pausing, forKey: key + ".resume")
+            store.set(paused, forKey: key + ".resume")
         }
+        _ = setClipboardPaused(paused, in: store, at: now)
     }
 
     static func skipPausedCopy(version: Int, key: String, store: UserDefaults = defaults) -> Bool {
-        let active = store.double(forKey: "clipboard.pauseUntil") > Date.now.timeIntervalSince1970
+        let active = activePauseDeadline(pauseDeadline(in: store)) != nil
         guard active || store.bool(forKey: key + ".resume") else { return false }
         // iOS gives no copy timestamp after suspension. Discard the first observed value on resume.
         store.set(version, forKey: key)

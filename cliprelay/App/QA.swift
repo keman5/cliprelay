@@ -61,15 +61,23 @@ enum QA {
             let suite = "cliprelay.qa.pause." + UUID().uuidString
             guard let store = UserDefaults(suiteName: suite) else { throw RelayFailure.storage }
             defer { store.removePersistentDomain(forName: suite) }
-            ClipRelayPreferences.updateCaptureBaselines(version: 1, pausing: true, store: store)
-            store.set(Date.now.addingTimeInterval(900).timeIntervalSince1970, forKey: "clipboard.pauseUntil")
+            let pauseStart = Date.now
+            ClipRelayPreferences.setPhoneClipboardPaused(true, version: 1, in: store, at: pauseStart)
             let phoneKey = ClipRelayPreferences.phoneCaptureKey, keyboardKey = ClipRelayPreferences.keyboardCaptureKey
-            guard ClipRelayPreferences.skipPausedCopy(version: 2, key: phoneKey, store: store) else { throw RelayFailure.invalid }
-            store.set(1.0, forKey: "clipboard.pauseUntil")
+            guard store.double(forKey: ClipRelayPreferences.clipboardPauseKey) == pauseStart.timeIntervalSince1970 + 900,
+                  ClipRelayPreferences.skipPausedCopy(version: 2, key: phoneKey, store: store) else { throw RelayFailure.invalid }
+            store.set(1.0, forKey: ClipRelayPreferences.clipboardPauseKey)
             for key in [phoneKey, keyboardKey] {
                 guard ClipRelayPreferences.skipPausedCopy(version: 3, key: key, store: store),
                       store.integer(forKey: key) == 3,
                       !ClipRelayPreferences.skipPausedCopy(version: 4, key: key, store: store) else { throw RelayFailure.invalid }
+            }
+            ClipRelayPreferences.setPhoneClipboardPaused(true, version: 5, in: store)
+            ClipRelayPreferences.setPhoneClipboardPaused(false, version: 6, in: store)
+            for key in [phoneKey, keyboardKey] {
+                guard store.double(forKey: ClipRelayPreferences.clipboardPauseKey) == 0,
+                      store.integer(forKey: key) == 6,
+                      !ClipRelayPreferences.skipPausedCopy(version: 7, key: key, store: store) else { throw RelayFailure.invalid }
             }
             let source = try Library(dir.appendingPathComponent("exports"))
             let styled = Clip(name: "Styled", type: "public.rtf", bytes: Data(#"{\rtf1 Sample}"#.utf8), plain: "Sample")
@@ -239,7 +247,7 @@ enum QA {
                     let name = UserDefaults.argumentDomain
                     let original = defaults.volatileDomain(forName: name)
                     defaults.setVolatileDomain(original.merging([ClipRelayPreferences.phoneAutoSend.key: true, Cloud.enabledKey: false,
-                                                                 "clipboard.pauseUntil": 0]) { _, value in value }, forName: name)
+                                                                 ClipRelayPreferences.clipboardPauseKey: 0]) { _, value in value }, forName: name)
                     defer { defaults.setVolatileDomain(original, forName: name) }
                     try phone.save([.text(freshText)])
                 }
