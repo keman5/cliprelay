@@ -366,6 +366,8 @@ enum QA {
         let stats = try library.usage()
         guard try library.page().count == 30, try library.page(offset: 30).first?.id == pinned.id.uuidString,
               try library.page(kind: "Pinned", search: "keep").count == 1,
+              try library.recordCount(kind: "Pinned", search: "keep") == 1,
+              try library.recordCount(kind: "Text", search: "fixture") == 30,
               stats.entries == 31, stats.historyBytes > 0, stats.jobs == 0 else { throw RelayFailure.invalid }
         var conflict = pinned
         conflict.bytes = Data("different".utf8)
@@ -373,7 +375,8 @@ enum QA {
               try library.clip(pinned.id.uuidString).bytes == pinned.bytes else { throw RelayFailure.invalid }
         let extensionConnection = try Library(dir)
         try extensionConnection.delete(pinned.id.uuidString)
-        guard try library.page(kind: "Pinned", search: "keep").isEmpty else { throw RelayFailure.invalid }
+        guard try library.page(kind: "Pinned", search: "keep").isEmpty,
+              try library.recordCount(kind: "Pinned", search: "keep") == 0 else { throw RelayFailure.invalid }
         try testHistoryDuplicates(in: dir.appendingPathComponent("duplicates"))
     }
 
@@ -424,7 +427,7 @@ enum QA {
         do {
             var db: OpaquePointer?
             defer { sqlite3_close(db) }
-            guard sqlite3_open_v2(dir.appendingPathComponent("history.sqlite").path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+            guard sqlite3_open_v2(dir.appendingPathComponent(Library.databaseFilename).path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
                   sqlite3_exec(db, """
                       UPDATE clips SET received=0, source_device='\(local.rawValue)' WHERE id='\(oldLocal.id.uuidString)';
                       PRAGMA user_version=8;
@@ -450,7 +453,7 @@ enum QA {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let old = Clip.text("Pinned text from the original database")
         do {
-            let database = try SQLiteConnection(dir.appendingPathComponent("history.sqlite"), readOnly: false)
+            let database = try SQLiteConnection(dir.appendingPathComponent(Library.databaseFilename), readOnly: false)
             try database.run("""
                 CREATE TABLE clips(id TEXT PRIMARY KEY, name TEXT, kind TEXT, source TEXT,
                                    pinned INTEGER DEFAULT 0, data BLOB NOT NULL)
@@ -492,7 +495,7 @@ enum QA {
         try writer.devices.pair(second)
         let target = Clip.text("Targeted delivery in a batch")
         let targetID = target.id.uuidString
-        let fixture = try SQLiteConnection(dir.appendingPathComponent("history.sqlite"), readOnly: false)
+        let fixture = try SQLiteConnection(dir.appendingPathComponent(Library.databaseFilename), readOnly: false)
         try fixture.run("""
             CREATE TRIGGER reject_second_delivery BEFORE INSERT ON pending
             WHEN EXISTS(SELECT 1 FROM pending)

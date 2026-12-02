@@ -41,13 +41,24 @@ struct SavedPhrase: Identifiable, Codable, Equatable {
 }
 
 final class Library {
+    static let databaseFilename = "history.sqlite"
     let root: URL
     private let database: SQLiteConnection
     private typealias Value = SQLiteConnection.Value
     let devices: PeerDirectory
     let deliveries: DeliveryQueue
+    private struct HistoryFilter: Equatable {
+        let kind: String
+        let search: String
+
+        // The keyboard uses a name filter. Full-text history search also reads the clip body.
+        static let predicate = "(?='' OR kind=? OR (?='Pinned' AND history_pinned=1)) AND instr(lower(name),lower(?))>0"
+        var bindings: [Value] { [.text(kind), .text(kind), .text(kind), .text(search)] }
+    }
+
     private struct PageKey: Equatable {
-        let kind: String, search: String, offset: Int
+        let filter: HistoryFilter
+        let offset: Int
         let pinnedFirst: Bool
     }
     private var cachedPages: [(key: PageKey, rows: [Summary])] = []
@@ -63,7 +74,7 @@ final class Library {
     init(_ root: URL) throws {
         self.root = root
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
-        database = try SQLiteConnection(root.appendingPathComponent("history.sqlite"), readOnly: false)
+        database = try SQLiteConnection(root.appendingPathComponent(Self.databaseFilename), readOnly: false)
         deliveries = DeliveryQueue(database: database)
         devices = PeerDirectory(database: database, deliveries: deliveries)
         try LibrarySchema.prepare(database) { phrase in
@@ -248,17 +259,17 @@ final class Library {
 
     func recordCount(kind: String, search: String = "") throws -> Int {
         try purgeExpired()
-        return try database.query("SELECT COUNT(*) FROM clipboard_history WHERE (?='' OR kind=? OR (?='Pinned' AND history_pinned=1)) AND instr(lower(name),lower(?))>0", [.text(kind), .text(kind), .text(kind), .text(search)]) {
+        let filter = HistoryFilter(kind: kind, search: search)
+        return try database.query("SELECT COUNT(*) FROM clipboard_history WHERE \(HistoryFilter.predicate)", filter.bindings) {
             Int(sqlite3_column_int64($0, 0))
         }.first ?? 0
     }
+
     func changeVersion() throws -> (Int64, Int64) {
-        database.lock(); defer { database.unlock() }
-        // External connections and this connection have separate SQLite change counters.
-        let external = try database.query("PRAGMA data_version") { sqlite3_column_int64($0, 0) }.first ?? 0
-        return (database.totalChanges, external)
+        try database.changeVersion()
     }
-    func page(kind:String="",search:String="",offset:Int=0,pinnedFirst:Bool=false) throws -> [Summary] {
+
+    func page(kind: String = "", search: String = "", offset: Int = 0, pinnedFirst: Bool = false) throws -> [Summary] {
         database.lock(); defer { database.unlock() }
         try purgeExpired()
         let version = try changeVersion()
@@ -266,23 +277,25 @@ final class Library {
             cachedPages.removeAll(keepingCapacity: true)
             cacheVersion = version
         }
-        let key = PageKey(kind: kind, search: search, offset: max(0, offset), pinnedFirst: pinnedFirst)
+        let filter = HistoryFilter(kind: kind, search: search)
+        let key = PageKey(filter: filter, offset: max(0, offset), pinnedFirst: pinnedFirst)
         if let index = cachedPages.firstIndex(where: { $0.key == key }) {
             let hit = cachedPages.remove(at: index)
             cachedPages.append(hit)
             return hit.rows
         }
         let order = (pinnedFirst ? "history_pinned DESC, " : "") + "(SELECT MAX(position) FROM hub_history WHERE id=clipboard_history.id) DESC, history_rowid DESC"
-        let rows = try database.query("SELECT \(Self.summaryColumns) FROM clipboard_history WHERE (?='' OR kind=? OR (?='Pinned' AND history_pinned=1)) AND instr(lower(name),lower(?))>0 ORDER BY \(order) LIMIT 30 OFFSET CAST(? AS INTEGER)",[.text(kind),.text(kind),.text(kind),.text(search),.text(String(key.offset))]) { s in
-            self.summary(s)
-        }
+        let rows = try database.query("""
+            SELECT \(Self.summaryColumns) FROM clipboard_history WHERE \(HistoryFilter.predicate)
+            ORDER BY \(order) LIMIT 30 OFFSET CAST(? AS INTEGER)
+            """, filter.bindings + [.text(String(key.offset))], Self.summary)
         if cachedPages.count == 4 { cachedPages.removeFirst() }
         cachedPages.append((key, rows))
         return rows
     }
     private static let summaryColumns = "id,name,kind,source,history_pinned,captured,uti,history_burn,expires,shared,expiry_seconds,received,last_copied,history_rowid,EXISTS(SELECT 1 FROM hub_history WHERE id=clipboard_history.id),source_device"
 
-    private func summary(_ statement: OpaquePointer) -> Summary {
+    private static func summary(_ statement: OpaquePointer) -> Summary {
         func date(_ column: Int32) -> Date? {
             sqlite3_column_type(statement, column) == SQLITE_NULL
                 ? nil : Date(timeIntervalSince1970: sqlite3_column_double(statement, column))
@@ -384,17 +397,10 @@ final class Library {
         try database.run("DELETE FROM clips WHERE id=? AND received=1 AND id NOT IN (SELECT id FROM hub_history)", [.text(id)])
     }
 
-    private init(readOnly root: URL) throws {
-        self.root = root
-        database = try SQLiteConnection(root.appendingPathComponent("history.sqlite"), readOnly: true)
-        deliveries = DeliveryQueue(database: database)
-        devices = PeerDirectory(database: database, deliveries: deliveries)
-    }
-
     func history(search: String = "") throws -> [Summary] {
         if !search.isEmpty { return try Self.scanHistory(in: root, for: search) }
         try purgeExpired()
-        return try database.query("SELECT \(Self.summaryColumns) FROM clipboard_history ORDER BY history_pinned DESC, history_rowid DESC", [], summary)
+        return try database.query("SELECT \(Self.summaryColumns) FROM clipboard_history ORDER BY history_pinned DESC, history_rowid DESC", [], Self.summary)
     }
 
     @concurrent static func searchHistory(in root: URL, for search: String) async throws -> [Summary] {
@@ -404,14 +410,14 @@ final class Library {
     private static func scanHistory(in root: URL, for search: String) throws -> [Summary] {
         try Task.checkCancellation()
         // A WAL reader keeps full-text scans off the connection used for clipboard writes and UI reads.
-        let reader = try Library(readOnly: root)
+        let reader = try SQLiteConnection(root.appendingPathComponent(databaseFilename), readOnly: true)
         let decoder = PropertyListDecoder()
-        let matches: [Summary?] = try reader.database.query("""
+        let matches: [Summary?] = try reader.query("""
             SELECT \(summaryColumns), CASE WHEN kind IN ('Text', 'Rich text') THEN data END
             FROM clipboard_history
             """) { statement in
             try Task.checkCancellation()
-            let row = reader.summary(statement)
+            let row = summary(statement)
             if row.name.localizedCaseInsensitiveContains(search) { return row }
             guard sqlite3_column_type(statement, 16) != SQLITE_NULL else { return nil }
             let clip = try decoder.decode(Clip.self, from: SQLiteColumn.blob(statement, 16))

@@ -24,8 +24,15 @@ final class SQLiteConnection {
     func lock() { mutex.lock() }
     func unlock() { mutex.unlock() }
 
-    var totalChanges: Int64 { sqlite3_total_changes64(connection) }
     var lastChanges: Int32 { sqlite3_changes(connection) }
+
+    func changeVersion() throws -> (local: Int64, external: Int64) {
+        lock()
+        defer { unlock() }
+        // SQLite tracks writes from this connection separately from writes by other connections.
+        let external = try query("PRAGMA data_version") { sqlite3_column_int64($0, 0) }.first ?? 0
+        return (sqlite3_total_changes64(connection), external)
+    }
 
     func write<T>(_ body: () throws -> T) throws -> T {
         lock()
