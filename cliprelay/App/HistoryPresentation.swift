@@ -41,10 +41,10 @@ enum MacClipKind: String, CaseIterable, Identifiable {
 }
 
 struct ClipSourceDeviceIcon: View {
-    let device: SourceDevice?
+    let row: Summary
 
     var body: some View {
-        if let device {
+        if let device = row.sourceDevice {
             Image(systemName: device.symbol)
                 .accessibilityLabel(Text(verbatim: device.title))
                 .accessibilityIdentifier("history.sourceDevice.\(device.rawValue)")

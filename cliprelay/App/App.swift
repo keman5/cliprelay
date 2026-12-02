@@ -80,6 +80,15 @@ import Network
                     try library.save(.text("https://developer.apple.com/design"), source: "Studio Mac", received: true)
                     try library.save(.text("let accent = Color.indigo"), source: "Local")
                 }
+                if ProcessInfo.processInfo.arguments.contains("--fixture-source-devices"), let library {
+                    var known = Clip.text("Known source fixture")
+                    known.sourceDevice = SourceDevice.macMini.rawValue
+                    var unknown = Clip.text("Unknown source fixture")
+                    unknown.sourceDevice = "futureDevice"
+                    try library.save(known, source: "Studio Mac", received: true)
+                    try library.save(unknown, source: "Studio Mac", received: true)
+                    _ = try library.importArchive([(Clip.text("Legacy source fixture"), "Local", false)])
+                }
                 if ProcessInfo.processInfo.arguments.contains("--pending-notice") { showPhoneToast("Pending · Studio Mac") }
                 if ProcessInfo.processInfo.arguments.contains("--received-toast"), let library {
                     let clip = Clip.text("Received clipboard fixture")

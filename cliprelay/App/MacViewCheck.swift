@@ -98,6 +98,7 @@ enum MacViewCheck {
                     received: received, sourceDevice: device)
         }
         let local = row("iPhone", received: false)
+        let localWithDevice = row("TextEdit", SourceDevice.current, received: false)
         let mini = row("Desk computer", .macMini)
         let oldMini = row("Desk computer")
         let iPad = row("Office tablet", .iPad)
@@ -112,7 +113,11 @@ enum MacViewCheck {
               oldMini.sourceDevice == nil,
               sources.source(for: iPhone).device == nil,
               sources.source(for: book).device == nil,
-              sources.source(for: unnamed).device == nil
+              sources.source(for: unnamed).device == nil,
+              MacHistorySources.confirmedDevice(in: [mini]) == .macMini,
+              MacHistorySources.confirmedDevice(in: [mini, oldMini]) == nil,
+              MacHistorySources.confirmedDevice(in: [localWithDevice, local]) == nil,
+              MacHistorySources.confirmedDevice(in: [unnamed]) == nil
         else { throw RelayFailure.invalid }
         print("PASS Mac history uses confirmed device types and keeps legacy peer grouping")
     }

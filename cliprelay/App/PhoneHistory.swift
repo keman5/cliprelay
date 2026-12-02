@@ -199,11 +199,13 @@ struct PhoneHistory: View {
             PhoneTile(row: row, library: model.library)
             Text(verbatim: title).lineLimit(1).truncationMode(.tail)
                 .foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 5) {
-                if row.burn { Image(systemName: "flame").accessibilityLabel("Delete after copying") }
-                if row.pinned { Image(systemName: "pin.fill").accessibilityLabel("Pinned") }
-                ClipSourceDeviceIcon(device: row.sourceDevice)
-            }.font(.caption).foregroundStyle(.secondary).fixedSize()
+            if row.burn || row.pinned || row.sourceDevice != nil {
+                HStack(spacing: 5) {
+                    if row.burn { Image(systemName: "flame").accessibilityLabel("Delete after copying") }
+                    if row.pinned { Image(systemName: "pin.fill").accessibilityLabel("Pinned") }
+                    ClipSourceDeviceIcon(row: row)
+                }.font(.caption).foregroundStyle(.secondary).fixedSize()
+            }
         }.frame(minHeight: 44).contentShape(Rectangle())
 
         return HStack(spacing: 0) {
@@ -363,7 +365,7 @@ private struct PhoneDetail: View {
                         } else { Label(row.name, systemImage: row.macKind.symbol) }
                         LabeledContent("Source") {
                             HStack(spacing: 5) {
-                                ClipSourceDeviceIcon(device: row.sourceDevice)
+                                ClipSourceDeviceIcon(row: row)
                                 Text(row.source == "Local" ? ClipRelayPreferences.localized("This device") : row.source)
                             }
                         }
@@ -403,6 +405,7 @@ private struct PhoneDetail: View {
                     }
                 } else { ProgressView() }
             }
+            .accessibilityIdentifier("history.detail")
             .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }

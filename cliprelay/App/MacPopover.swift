@@ -441,7 +441,7 @@ struct MenuContent: View {
                     MacMenuPreviewAnchors(title: previewing ? $0 : nil)
                 }
             MacClipStatus(row: row)
-            ClipSourceDeviceIcon(device: row.sourceDevice)
+            ClipSourceDeviceIcon(row: row)
                 .font(.system(size: 11))
                 .foregroundStyle(palette.secondary)
                 .fixedSize()

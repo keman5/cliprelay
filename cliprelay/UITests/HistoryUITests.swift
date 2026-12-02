@@ -2,6 +2,30 @@ import XCTest
 import UIKit
 
 final class HistoryUITests: XCTestCase {
+    @MainActor func testHistorySourceIconsRequireRecordedDevice() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--history-ui-qa", "--fixture-source-devices",
+                               "-setupGuide.dismissed", "YES", "-ui.language", "en"]
+        app.launch()
+
+        let detail = app.collectionViews["history.detail"]
+        let sourceIcons = detail.images.matching(NSPredicate(format: "identifier BEGINSWITH 'history.sourceDevice.'"))
+        for (title, hasIcon) in [("Known source fixture", true), ("Unknown source fixture", false),
+                                 ("Legacy source fixture", false)] {
+            let row = clipboardRows(in: app, startingWith: title).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertEqual(row.label.contains("Mac mini"), hasIcon)
+            let actions = row.identifier.replacingOccurrences(of: "history.row.", with: "history.actions.")
+            app.buttons[actions].tap()
+            app.buttons["Details"].tap()
+            XCTAssertTrue(app.buttons["history.detail.copy"].waitForExistence(timeout: 5))
+            XCTAssertEqual(sourceIcons["history.sourceDevice.macMini"].exists, hasIcon)
+            XCTAssertEqual(sourceIcons.count, hasIcon ? 1 : 0)
+            app.buttons["Done"].tap()
+        }
+    }
+
     @MainActor func testSendingUsesItemMenuWithoutDeliveryStatus() {
         let app = XCUIApplication()
         app.launchArguments = ["--history-ui-qa", "--fixture-history", "-AppleLanguages", "(en)", "-setupGuide.dismissed", "YES", "-ui.language", "en"]

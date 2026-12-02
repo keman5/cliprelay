@@ -46,7 +46,7 @@ enum MacHistorySource: Hashable {
 
     var device: SourceDevice? {
         switch self {
-        case .thisMac: SourceDevice.current
+        case .thisMac: nil
         case .peer(_, let device): device
         case .imported(let device): device
         }
@@ -83,6 +83,12 @@ struct MacHistorySources {
         }
         if let device = row.sourceDevice, device != SourceDevice.current { return .imported(device) }
         return .thisMac
+    }
+
+    static func confirmedDevice(in rows: [Summary]) -> SourceDevice? {
+        guard let device = rows.first?.sourceDevice,
+              rows.allSatisfy({ $0.sourceDevice == device }) else { return nil }
+        return device
     }
 }
 
@@ -250,10 +256,10 @@ struct MacHistory: View {
                             }
                         }.toggleStyle(.checkbox)
                     } else {
-                        let available = Set(all.map(origins.source(for:)))
-                        let confirmed = Set(all.filter { $0.sourceDevice != nil }.map(origins.source(for:)))
-                        ForEach(available.sorted(by: sourceOrder), id: \.self) { source in
-                            filterOption(source.title, symbol: confirmed.contains(source) ? source.device?.symbol : nil,
+                        let groups = Dictionary(grouping: all, by: origins.source(for:))
+                        ForEach(groups.keys.sorted(by: sourceOrder), id: \.self) { source in
+                            let device = MacHistorySources.confirmedDevice(in: groups[source, default: []])
+                            filterOption(source.title, symbol: device?.symbol,
                                          value: source, picks: $sources)
                         }
                     }
@@ -341,7 +347,7 @@ struct MacHistory: View {
                     .font(.system(size: 13, design: row.macKind == .code ? .monospaced : .default))
                     .foregroundStyle(palette.text).lineLimit(1)
                 HStack(spacing: 5) {
-                    ClipSourceDeviceIcon(device: row.sourceDevice)
+                    ClipSourceDeviceIcon(row: row)
                     if let date = row.macDisplayDate { Text(date, format: .dateTime.hour().minute()) }
                 }
                 .font(.system(size: 11)).foregroundStyle(palette.secondary).lineLimit(1)
@@ -854,7 +860,7 @@ struct MacClipDetail: View {
                 Text(LocalizedStringKey(label)).foregroundStyle(palette.secondary).fixedSize()
                 Spacer()
                 if showsDevice {
-                    ClipSourceDeviceIcon(device: row.sourceDevice).foregroundStyle(palette.secondary)
+                    ClipSourceDeviceIcon(row: row).foregroundStyle(palette.secondary)
                 }
                 Text(value).multilineTextAlignment(.trailing).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
