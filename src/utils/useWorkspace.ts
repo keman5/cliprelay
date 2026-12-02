@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { SessionData, UserAccount, WorkspaceRevision, WorkspaceUpdate } from '../../shared/clipnote';
+import type { AuthMode, AuthRequest, SessionData, UserAccount, WorkspaceRevision, WorkspaceUpdate } from '../../shared/clipnote';
 import { api } from './api';
 
 export function useWorkspace() {
@@ -21,12 +21,12 @@ export function useWorkspace() {
     return () => { active = false; };
   }, []);
 
-  async function authenticate(mode: 'login' | 'register', username: string, password: string, remember: boolean) {
+  async function authenticate(mode: AuthMode, username: string, password: string, remember: boolean) {
     if (busy.current || loading) return { ok: false, error: '正在连接，请稍后再试' };
     busy.current = true;
     try {
       const data = await api<SessionData>('/' + mode, {
-        method: 'POST', body: JSON.stringify({ username, password, remember }),
+        method: 'POST', body: JSON.stringify({ username, password, remember } satisfies AuthRequest),
       });
       setSession(data);
       setNetworkError(null);

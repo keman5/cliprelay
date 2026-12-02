@@ -1,5 +1,8 @@
 export const MIN_PASSWORD_LENGTH = 12;
 export const MAX_PASSWORD_LENGTH = 20;
+export const LOGIN_FAILURE_LIMIT = 3;
+export const INITIAL_LOCKOUT_HOURS = 4;
+export const REMEMBER_SESSION_DAYS = 30;
 export const MAX_CONTENT_LENGTH = 5000;
 export const MAX_ITEMS_PER_ACCOUNT = 1000;
 
@@ -30,6 +33,14 @@ export const MAX_CATEGORY_LENGTH = 16;
 export const MAX_TAG_LENGTH = 24;
 
 export const isReservedCategory = (name: string) => ['全部', '收藏', 'ALL', 'FAVORITES'].includes(name);
+
+export type AuthMode = 'login' | 'register';
+
+export interface AuthRequest {
+  username: string;
+  password: string;
+  remember: boolean;
+}
 
 export interface SessionData {
   account: UserAccount;
@@ -66,7 +77,7 @@ export function validateUsername(username: string): ValidationResult {
 
 export function validatePassword(password: string): ValidationResult {
   if (!password) {
-    return { valid: false, error: '请输入密码（12-20 个字符）' };
+    return { valid: false, error: `请输入密码（${MIN_PASSWORD_LENGTH}-${MAX_PASSWORD_LENGTH} 个字符）` };
   }
   if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
     return {

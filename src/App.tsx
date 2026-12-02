@@ -30,7 +30,7 @@ import { ClipboardItemRow } from './components/ClipboardItemRow';
 import { AuthModal } from './components/AuthModal';
 import { CategoryManagerModal } from './components/CategoryManagerModal';
 
-import { DEFAULT_CATEGORY, MAX_CONTENT_LENGTH, MAX_ITEMS_PER_ACCOUNT, type ClipboardItem } from '../shared/clipnote';
+import { DEFAULT_CATEGORY, INITIAL_LOCKOUT_HOURS, LOGIN_FAILURE_LIMIT, MAX_CONTENT_LENGTH, MAX_ITEMS_PER_ACCOUNT, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, type AuthMode, type ClipboardItem } from '../shared/clipnote';
 import { useWorkspace } from './utils/useWorkspace';
 
 export default function App() {
@@ -63,7 +63,7 @@ export default function App() {
 
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const handleAuth = async (mode: 'login' | 'register', username: string, password: string, remember: boolean) => {
+  const handleAuth = async (mode: AuthMode, username: string, password: string, remember: boolean) => {
     const result = await authenticate(mode, username, password, remember);
     if (result.ok) {
       setCategoryTab('ALL'); setTimelineKey('ALL'); setTagFilter(''); setPage(1);
@@ -311,7 +311,7 @@ export default function App() {
               欢迎使用 ClipNote 云端剪切板
             </h1>
             <p className="text-sm text-neutral-600 leading-relaxed">
-              无需邮箱验证即可注册专属账号（密码长度 12-20 个字符，已注册账号不可重复注册，密码连续输错 3 次暂停登录 4 小时，之后每次输错暂停时间翻倍）。每个账号支持保存最多 {MAX_ITEMS_PER_ACCOUNT} 条记录。
+              无需邮箱验证即可注册专属账号（密码长度 {MIN_PASSWORD_LENGTH}-{MAX_PASSWORD_LENGTH} 个字符，已注册账号不可重复注册，密码连续输错 {LOGIN_FAILURE_LIMIT} 次暂停登录 {INITIAL_LOCKOUT_HOURS} 小时，之后每次输错暂停时间翻倍）。每个账号支持保存最多 {MAX_ITEMS_PER_ACCOUNT} 条记录。
             </p>
             <div className="flex items-center justify-center gap-3 pt-2">
               <button
@@ -804,7 +804,7 @@ export default function App() {
       {/* Minimalist Footer */}
       <footer className="py-4 px-6 border-t border-neutral-200 bg-white text-xs text-neutral-400 flex flex-wrap items-center justify-between gap-2">
         <span>ClipNote 云端剪切板 · 单账号最高保存 {MAX_ITEMS_PER_ACCOUNT} 条记录 · 单条上限 {MAX_CONTENT_LENGTH} 字符</span>
-        <span>免邮箱注册 · 12-20 位密码保护 · 输错 3 次暂停 4 小时，之后每次输错翻倍</span>
+        <span>免邮箱注册 · {MIN_PASSWORD_LENGTH}-{MAX_PASSWORD_LENGTH} 位密码保护 · 输错 {LOGIN_FAILURE_LIMIT} 次暂停 {INITIAL_LOCKOUT_HOURS} 小时，之后每次输错翻倍</span>
       </footer>
 
       {/* Auth Modal */}

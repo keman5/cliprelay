@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import { Lock, User, Eye, EyeOff, X, Check, AlertCircle, LogOut } from 'lucide-react';
 import {
+  INITIAL_LOCKOUT_HOURS,
+  LOGIN_FAILURE_LIMIT,
   MIN_PASSWORD_LENGTH,
   MAX_PASSWORD_LENGTH,
   MAX_ITEMS_PER_ACCOUNT,
+  type AuthMode,
   type UserAccount,
 } from '../../shared/clipnote';
 
@@ -29,7 +32,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onLogout,
 }) => {
   const [pending, setPending] = useState(false);
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<AuthMode>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(initialRemember);
@@ -58,7 +61,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     } finally { setPending(false); }
   };
 
-  const switchMode = (nextMode: 'login' | 'register') => {
+  const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -80,7 +83,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               {mode === 'login' ? '账号登录与切换' : '注册新剪切板账号'}
             </h2>
             <p className="text-xs text-neutral-500 mt-0.5">
-              无需邮箱验证 · 密码 12-20 位 · 连续输错 3 次暂停登录 4 小时，之后每次输错暂停时间翻倍
+              无需邮箱验证 · 密码 {MIN_PASSWORD_LENGTH}-{MAX_PASSWORD_LENGTH} 位 · 连续输错 {LOGIN_FAILURE_LIMIT} 次暂停登录 {INITIAL_LOCKOUT_HOURS} 小时，之后每次输错暂停时间翻倍
             </p>
           </div>
           {canClose && (
@@ -181,7 +184,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 htmlFor="auth-password-input"
                 className="block text-xs font-medium text-neutral-700"
               >
-                访问密码（12-20 个字符）
+                访问密码（{MIN_PASSWORD_LENGTH}-{MAX_PASSWORD_LENGTH} 个字符）
               </label>
               <span
                 className={`text-xs font-mono tabular-nums ${
@@ -192,7 +195,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     : 'text-amber-700'
                 }`}
               >
-                {passwordLen} / 12-20 位
+                {passwordLen} / {MIN_PASSWORD_LENGTH}-{MAX_PASSWORD_LENGTH} 位
               </span>
             </div>
             <div className="relative">
