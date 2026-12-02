@@ -30,8 +30,8 @@ struct Home: View {
     @State private var showingGuide = false
     @AppStorage("keyboard.capturesClipboard", store: ClipRelayPreferences.defaults) private var keyboardCapture = false
     @AppStorage("keyboard.sendsClipboard", store: ClipRelayPreferences.defaults) private var keyboardSend = false
-    @AppStorage("relay.url", store: ClipRelayPreferences.defaults) private var address = "https://cliprelay-test.macseek.cc"
-    @AppStorage("relay.enabled", store: ClipRelayPreferences.defaults) private var enabled = false
+    @AppStorage(Cloud.addressKey, store: ClipRelayPreferences.defaults) private var address = Cloud.defaultAddress
+    @AppStorage(Cloud.enabledKey, store: ClipRelayPreferences.defaults) private var enabled = false
     @State private var credential = ""
     @AppStorage("phone.lastUpdateCheck") private var lastCheck = 0.0
 
@@ -201,14 +201,14 @@ struct Home: View {
             SecureField("Relay credential",text:$credential)
                 .modifier(SettingsInputFocus())
             Button("Save relay credential"){
-                model.operation{_ = try Cloud(address,credential);try RelayCredential.save(credential,address:address);credential=""}
+                model.operation{try Cloud.saveCredential(credential, at: address); credential = ""}
                 if model.notice.isEmpty { model.notice = ClipRelayPreferences.localized("Saved") }
             }.disabled(credential.isEmpty)
             Button("测试连接") {
                 Task {
                     do {
                         guard let identity = model.transfer?.me else { throw RelayFailure.storage }
-                        _ = try await Cloud(address, RelayCredential.read(address: address)).list(identity, nil)
+                        _ = try await Cloud.saved(at: address).list(identity, nil)
                         model.notice = ClipRelayPreferences.localized("Relay connected")
                     } catch { model.notice = error.localizedDescription }
                 }
@@ -216,7 +216,7 @@ struct Home: View {
             Button("Remove relay credential",role:.destructive){
                 model.confirmOnPhone(ClipRelayPreferences.localized("Remove relay credential?"),
                                      button: "Remove relay credential", destructive: true) {
-                    model.operation { try RelayCredential.remove(); enabled = false; credential = "" }
+                    model.operation { try Cloud.removeCredential(); enabled = false; credential = "" }
                 }
             }
         }

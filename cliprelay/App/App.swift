@@ -335,7 +335,7 @@ import Network
         let ids = try library.saveCopies(clips, source: "Local", sendToPeers: send, privateToDevice: !send)
         if send, let transfer, !peers.isEmpty, !ids.isEmpty {
             startNetworking()
-            let cloud = try? configuredCloud()
+            let cloud = try? Cloud.configured()
             Task {
                 await withTaskGroup(of: Void.self) { group in
                     for peer in peers {
@@ -559,13 +559,6 @@ import Network
         catch { (feedback ?? { self.notice = $0 })(error.localizedDescription) }
     }
 
-    private func configuredCloud() throws -> Cloud? {
-        let settings = ClipRelayPreferences.defaults
-        guard settings.bool(forKey: "relay.enabled") else { return nil }
-        let address = settings.string(forKey: "relay.url") ?? "https://cliprelay-test.macseek.cc"
-        return try Cloud(address, RelayCredential.read(address: address))
-    }
-
     func syncConfigured(_ clip: Clip? = nil, to peer: Peer? = nil, quietly: Bool = false, feedback: ((String) -> Void)? = nil) async {
         #if os(macOS)
         if macPauseUntil != nil {
@@ -575,7 +568,7 @@ import Network
         #endif
         let cloud: Cloud?
         do {
-            cloud = try configuredCloud()
+            cloud = try Cloud.configured()
         } catch {
             let report = feedback ?? { self.notice = $0 }
             await sync(nil, clip: clip, to: peer, quietly: quietly) { result in

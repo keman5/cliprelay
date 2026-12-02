@@ -382,8 +382,8 @@ struct MacSettingsPanel: View {
     @AppStorage("clipboard.sendAutomatically") private var send = true
     @AppStorage("clipboard.flushOnReconnect") private var flush = true
     @AppStorage("mac.lanDiscovery") private var discover = true
-    @AppStorage("relay.enabled") private var relay = false
-    @AppStorage("relay.url") private var address = "https://cliprelay-test.macseek.cc"
+    @AppStorage(Cloud.enabledKey) private var relay = false
+    @AppStorage(Cloud.addressKey) private var address = Cloud.defaultAddress
     @AppStorage("mac.maskSensitive") private var maskSensitive = true
     @AppStorage("mac.maskCodes") private var maskCodes = false
     @AppStorage(MacHistoryAuthentication.preference) private var biometrics = false
@@ -514,8 +514,7 @@ struct MacSettingsPanel: View {
                 SecureField("Relay credential", text: $credential).modifier(SettingsInputFocus()).frame(maxWidth: 165)
                 Button("保存") {
                     model.macOperation(at: "settings.saveRelay", success: ClipRelayPreferences.localized("Saved")) {
-                        _ = try Cloud(address, credential)
-                        try RelayCredential.save(credential, address: address)
+                        try Cloud.saveCredential(credential, at: address)
                         credential = ""
                     }
                 }.disabled(credential.isEmpty)
@@ -540,7 +539,7 @@ struct MacSettingsPanel: View {
         .alert("Remove relay credential?", isPresented: $confirmRemove) {
             Button("Cancel", role: .cancel) {}
             Button("Remove relay credential", role: .destructive) {
-                model.macOperation(at: "settings.removeRelay") { try RelayCredential.remove(); relay = false; credential = "" }
+                model.macOperation(at: "settings.removeRelay") { try Cloud.removeCredential(); relay = false; credential = "" }
             }
         }
     }
@@ -733,7 +732,7 @@ struct MacSettingsPanel: View {
         defer { testing = false }
         do {
             guard let identity = model.transfer?.me else { throw RelayFailure.storage }
-            let cloud = try Cloud(address, RelayCredential.read(address: address))
+            let cloud = try Cloud.saved(at: address)
             let start = ContinuousClock.now
             _ = try await cloud.list(identity, nil)
             let elapsed = start.duration(to: .now).components

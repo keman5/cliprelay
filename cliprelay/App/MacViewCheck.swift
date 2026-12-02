@@ -21,6 +21,7 @@ enum MacViewCheck {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         try QA.testHistoryDuplicates(in: root.appendingPathComponent("duplicates"))
+        try QA.testCloudConfiguration()
         try QA.testSourceDevices(in: root.appendingPathComponent("source-devices"))
         guard SourceDevice.allCases.allSatisfy({
             NSImage(systemSymbolName: $0.symbol, accessibilityDescription: $0.title) != nil

@@ -35,6 +35,7 @@ enum QA {
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
             let me=try Identity(secret:Curve25519.KeyAgreement.PrivateKey().rawRepresentation,name:sender ? "QA Mac":"QA iPhone")
             try ClipArchive.selfCheck(in: dir.appendingPathComponent("archive-tests"))
+            try testCloudConfiguration()
             try testSourceDevices(in: dir.appendingPathComponent("source-devices"))
             let lib=try Library(dir.appendingPathComponent("vault"))
             try testPages(in: dir.appendingPathComponent("page-tests"))
@@ -232,7 +233,7 @@ enum QA {
                     let defaults = ClipRelayPreferences.defaults
                     let name = UserDefaults.argumentDomain
                     let original = defaults.volatileDomain(forName: name)
-                    defaults.setVolatileDomain(original.merging(["phone.autoSend": true, "relay.enabled": false,
+                    defaults.setVolatileDomain(original.merging(["phone.autoSend": true, Cloud.enabledKey: false,
                                                                  "clipboard.pauseUntil": 0]) { _, value in value }, forName: name)
                     defer { defaults.setVolatileDomain(original, forName: name) }
                     try phone.save([.text(freshText)])
@@ -250,7 +251,7 @@ enum QA {
             }
             stage = "cloud configuration"
             let token=try String(contentsOf:dir.appendingPathComponent("credential"),encoding:.utf8)
-            let cloud=try Cloud("https://cliprelay-test.macseek.cc",token)
+            let cloud=try Cloud(Cloud.defaultAddress, token)
             let attachment=Clip(name:sender ? "mac.bin":"ios.bin",type:"public.data",bytes:Data(repeating:sender ? 65:66,count:Clip.limit))
             stage = "cloud upload and delivery"
             try ex.queue(attachment)
@@ -359,6 +360,22 @@ enum QA {
         try extensionConnection.delete(pinned.id.uuidString)
         guard try library.page(kind: "Pinned", search: "keep").isEmpty else { throw RelayFailure.invalid }
         try testHistoryDuplicates(in: dir.appendingPathComponent("duplicates"))
+    }
+
+    static func testCloudConfiguration() throws {
+        let suite = "ClipRelay.QA.\(UUID().uuidString)"
+        guard let settings = UserDefaults(suiteName: suite) else { throw RelayFailure.storage }
+        defer { settings.removePersistentDomain(forName: suite) }
+        settings.set("http://invalid.example", forKey: Cloud.addressKey)
+        guard try Cloud.configured(in: settings) == nil else { throw RelayFailure.invalid }
+
+        do {
+            try Cloud.saveCredential("qa-token", at: "http://invalid.example")
+        } catch RelayFailure.invalid {
+            print("PASS disabled relay skips credentials and credential saves reject non-HTTPS addresses")
+            return
+        }
+        throw RelayFailure.invalid
     }
 
     static func testSourceDevices(in dir: URL) throws {
