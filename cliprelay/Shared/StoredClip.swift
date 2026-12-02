@@ -1,6 +1,18 @@
 import Foundation
 
 enum StoredClip {
+    enum Origin {
+        case local, received, archive
+
+        var received: Bool? {
+            switch self {
+            case .local: false
+            case .received: true
+            case .archive: nil
+            }
+        }
+    }
+
     static let columns = "data,source_device"
     static let unexpired = "(expires IS NULL OR expires > unixepoch())"
 
@@ -10,8 +22,75 @@ enum StoredClip {
     }
 
     static func decode(_ statement: OpaquePointer) throws -> Clip {
-        var clip = try Codec.read(Clip.self, SQLiteColumn.blob(statement, 0))
+        var clip = try decodePayload(statement)
         clip.sourceDevice = SQLiteColumn.optionalText(statement, 1) ?? clip.sourceDevice
         return clip
+    }
+
+    static func insert(_ clip: Clip, source: String, pinned: Bool = false, key: String,
+                       origin: Origin, captured: Date? = nil, into database: SQLiteConnection) throws {
+        var clip = clip
+        let received = origin.received
+        if received == false { clip.sourceDevice = localSourceDevice(for: clip) }
+        try database.run("""
+            INSERT INTO clips(id,name,kind,source,pinned,data,content_key,captured,uti,shared,received,source_device)
+            VALUES(?,?,?,?,CAST(? AS INTEGER),?,?,CAST(? AS REAL),?,CAST(? AS INTEGER),CAST(NULLIF(?,'') AS INTEGER),NULLIF(?,''))
+            """, [.text(clip.id.uuidString), .text(clip.name), .text(clip.kind), .text(source),
+                  .text(pinned ? "1" : "0"), .bytes(try Codec.pack(clip)), .text(key),
+                  .text(String((captured ?? clip.date).timeIntervalSince1970)), .text(clip.type),
+                  .text(received == true ? "1" : "0"), .text(received.map { $0 ? "1" : "0" } ?? ""),
+                  .text(clip.sourceDevice ?? "")])
+    }
+
+    // A replay may carry different capture metadata, but its payload must match the stored ID.
+    static func containsMatchingID(for clip: Clip, in database: SQLiteConnection) throws -> Bool {
+        let existing = try database.query("SELECT data FROM clips WHERE id=?",
+                                          [.text(clip.id.uuidString)], decodePayload).first
+        guard let existing else { return false }
+        guard existing.bytes == clip.bytes, existing.type == clip.type,
+              existing.plain == clip.plain, existing.kind == clip.kind else { throw RelayFailure.invalid }
+        return true
+    }
+
+    static func latestLocalCopy(key: String, in database: SQLiteConnection) throws -> Clip? {
+        try database.query("""
+            SELECT data FROM clips WHERE content_key=? AND \(unexpired)
+            AND received=0 AND id NOT IN (SELECT id FROM hub_history)
+            ORDER BY captured DESC, rowid DESC LIMIT 1
+            """, [.text(key)], decodePayload).first
+    }
+
+    static func refreshLocalCopy(_ existing: Clip, with clip: Clip, source: String, in database: SQLiteConnection) throws {
+        let id = existing.id.uuidString
+        let captured = String(clip.date.timeIntervalSince1970)
+        try markRecent(id, in: database)
+        try database.run("UPDATE clips SET source=?, captured=MAX(captured, CAST(? AS REAL)) WHERE id=?",
+                         [.text(source), .text(captured), .text(id)])
+        if let device = localSourceDevice(for: clip), device != existing.sourceDevice {
+            var updated = existing
+            updated.sourceDevice = device
+            try database.run("UPDATE clips SET source_device=?,data=? WHERE id=?",
+                             [.text(device), .bytes(try Codec.pack(updated)), .text(id)])
+        }
+    }
+
+    static func inheritExpiry(from previousID: String, to id: String, in database: SQLiteConnection) throws {
+        try database.run("""
+            UPDATE clips SET (expires,expiry_seconds)=
+                (SELECT expires,expiry_seconds FROM clips WHERE id=?)
+            WHERE id=?
+            """, [.text(previousID), .text(id)])
+    }
+
+    static func markRecent(_ id: String, in database: SQLiteConnection) throws {
+        try database.run("UPDATE clips SET rowid=(SELECT MAX(rowid)+1 FROM clips) WHERE id=?", [.text(id)])
+    }
+
+    private static func localSourceDevice(for clip: Clip) -> String? {
+        clip.sourceDevice ?? SourceDevice.current?.rawValue
+    }
+
+    private static func decodePayload(_ statement: OpaquePointer) throws -> Clip {
+        try Codec.read(Clip.self, SQLiteColumn.blob(statement, 0))
     }
 }
