@@ -21,17 +21,25 @@ try {
   await page.locator('#auth-username-input').fill(username);
   await page.locator('#auth-password-input').fill(password);
   await page.getByRole('button', { name: '完成注册并登录', exact: true }).click();
-  await page.locator('#clipboard-composer-textarea').waitFor();
+  const composer = page.locator('#clipboard-composer-textarea');
+  const composerTags = page.locator('#composer-tags-input');
+  await composer.waitFor();
+  await composerTags.fill('测试, 来源');
+  await composer.press('Enter');
+  await page.getByRole('alert').filter({ hasText: '剪切板内容不能为空' }).waitFor();
+  assert.equal(await composerTags.inputValue(), '测试, 来源');
   await page.locator('#clipboard-composer-textarea').fill('后台 Edge 验证：真实账号持久化');
-  await page.locator('#clipboard-composer-textarea').press('Enter');
+  await composerTags.press('Enter');
+  await page.getByRole('status').filter({ hasText: '已归档至' }).waitFor();
   await page.getByText('后台 Edge 验证：真实账号持久化', { exact: true }).waitFor();
+  assert.equal(await composer.inputValue(), '');
+  assert.equal(await composerTags.inputValue(), '');
 
   const staleTab = await context.newPage();
   await staleTab.goto(base);
   const staleComposer = staleTab.locator('#clipboard-composer-textarea');
   await staleComposer.waitFor();
 
-  const composer = page.locator('#clipboard-composer-textarea');
   await composer.fill('同一个会话的第二次保存');
   await composer.press('Enter');
   await page.getByText('同一个会话的第二次保存', { exact: true }).waitFor();
@@ -48,6 +56,16 @@ try {
   await page.reload();
   await page.getByText('同一个会话的第二次保存', { exact: true }).waitFor();
   await page.getByText('后台 Edge 验证：真实账号持久化', { exact: true }).waitFor();
+  await composer.fill('重新登录前的草稿');
+  await composerTags.fill('登录后清空');
+  await page.getByRole('button', { name: /切换账号/ }).click();
+  await page.getByRole('button', { name: '登录已有账号', exact: true }).click();
+  await page.locator('#auth-username-input').fill(username);
+  await page.locator('#auth-password-input').fill(password);
+  await page.getByRole('button', { name: '立即登录', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.equal(await composer.inputValue(), '');
+  assert.equal(await composerTags.inputValue(), '');
   await page.getByRole('button', { name: /切换账号/ }).click();
   await page.getByRole('button', { name: '退出登录', exact: true }).click();
   await page.getByRole('heading', { name: '欢迎使用 ClipNote 云端剪切板' }).waitFor();

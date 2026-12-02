@@ -52,8 +52,8 @@ test('clipboard item enforces 5000 char limit and 1000 item account limit', () =
   // 5000 chars accepted
   const exact5000 = 'b'.repeat(5000);
   const ok5000 = addClipboardItem(user, { content: exact5000, category: '代码片段', tags: ['#test', 'long'] });
-  assert.equal(ok5000.ok, true);
-  assert.deepEqual(ok5000.item?.tags, ['test', 'long']);
+  assert.ok(ok5000.ok);
+  assert.deepEqual(ok5000.item.tags, ['test', 'long']);
 
   // Fill up to 1000 items
   for (let i = user.items.length; i < MAX_ITEMS_PER_ACCOUNT; i++) {
@@ -70,13 +70,15 @@ test('clipboard item enforces 5000 char limit and 1000 item account limit', () =
 
   // 1001st item must be rejected
   const overQuota = addClipboardItem(user, { content: 'one too many' });
-  assert.equal(overQuota.ok, false);
-  assert.match(overQuota.error || '', /1000/);
+  assert.ok(!overQuota.ok);
+  assert.match(overQuota.error, /1000/);
 });
 
 test('tags, categories, favorites, delete, and clear all work accurately', () => {
   const user = account();
-  const item = addClipboardItem(user, { content: 'hello world', category: '代码片段' }).item!;
+  const created = addClipboardItem(user, { content: 'hello world', category: '代码片段' });
+  assert.ok(created.ok);
+  const { item } = created;
 
   toggleFavoriteItem(user, item.id);
   assert.equal(user.items[0].favorite, true);

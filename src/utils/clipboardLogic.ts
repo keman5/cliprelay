@@ -10,12 +10,9 @@ export interface AddItemInput {
   now?: Date;
 }
 
-export interface AddItemResult {
-  ok: boolean;
-  error?: string;
-  item?: ClipboardItem;
-  account?: UserAccount;
-}
+export type AddItemResult =
+  | { ok: true; item: ClipboardItem; account: UserAccount }
+  | { ok: false; error: string };
 
 export interface TimelineBucket {
   key: string;
