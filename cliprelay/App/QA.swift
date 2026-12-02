@@ -738,6 +738,7 @@ enum QA {
               try destination.library.deliveries.terminalReceipts(to: sender.me.peer).isEmpty else { throw RelayFailure.invalid }
         try sender.library.devices.pair(hub.me.peer, address: "127.0.0.1:48233")
         try sender.library.devices.pair(destination.me.peer)
+        try await testInterruptedDelivery(from: sender, to: destination, through: hub)
         let confirmedClip = Clip.text("Terminal receipt through offline LAN origin")
         let confirmedID = confirmedClip.id.uuidString
         try sender.queue(confirmedClip, to: [destination.me.peer])
@@ -862,6 +863,86 @@ enum QA {
               try sender.library.devices.trustedDirectoryDevices() == [offlineHub.me.peer]
         else { throw RelayFailure.invalid }
         print("PASS multiple trusted devices, overlapping members, and independent removal")
+    }
+
+    private static func testInterruptedDelivery(from sender: Exchange, to destination: Exchange, through hub: Exchange) async throws {
+        let listener = try NWListener(using: .tcp)
+        let queue = DispatchQueue(label: "cc.macseek.cliprelay.qa.unresponsive")
+        let (ports, ready) = AsyncStream<NWEndpoint.Port>.makeStream()
+        let (requests, events) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        listener.stateUpdateHandler = { [weak listener] state in
+            switch state {
+            case .ready:
+                if let port = listener?.port { ready.yield(port) }
+                ready.finish()
+            case .failed, .cancelled: ready.finish()
+            default: break
+            }
+        }
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: queue)
+            LANFrame.read(from: connection) { body, _ in
+                guard body != nil else { connection.cancel(); return }
+                events.yield(())
+                // Keep the socket open without acknowledging the request.
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in connection.cancel() }
+            }
+        }
+        listener.start(queue: queue)
+        defer { listener.cancel(); events.finish() }
+        queue.asyncAfter(deadline: .now() + 3) { ready.finish() }
+        var portIterator = ports.makeAsyncIterator()
+        guard let port = await portIterator.next(), port != .any else {
+            print("FAIL unresponsive LAN fixture did not open a port")
+            throw RelayFailure.unavailable
+        }
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: port)
+        let payload = Data([1])
+
+        let alreadyCancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await LANFrame.exchange(payload, endpoint: endpoint, pairing: false, timeout: 1, on: queue)
+        }
+        do {
+            _ = try await alreadyCancelled.value
+            throw RelayFailure.invalid
+        } catch is CancellationError {}
+
+        let peer = destination.me.peer
+        let savedAddress = try sender.library.devices.lanAddress(peer)
+        try sender.library.devices.setLANAddress("127.0.0.1:\(port.rawValue)", peer: peer)
+        defer { try? sender.library.devices.setLANAddress(savedAddress, peer: peer) }
+        let clip = Clip.text("Retry after cancelling an in-flight delivery")
+        let id = clip.id.uuidString
+        try sender.queue(clip, to: [peer])
+        let delivery = Task { try await sender.flush(to: peer, cloud: nil, only: id) }
+        defer { delivery.cancel() }
+        queue.asyncAfter(deadline: .now() + 3) { events.finish() }
+        var iterator = requests.makeAsyncIterator()
+        guard await iterator.next() != nil else {
+            print("FAIL unresponsive LAN fixture did not receive the queued item")
+            _ = try await delivery.value
+            throw RelayFailure.unavailable
+        }
+        delivery.cancel()
+        do {
+            _ = try await delivery.value
+            throw RelayFailure.invalid
+        } catch is CancellationError {}
+        guard try sender.library.deliveries.deliveryStates(id) == [peer.id: .pending],
+              try hub.library.deliveries.forwards(to: peer).isEmpty,
+              try await sender.flush(to: peer, cloud: nil, address: .hostPort(host: "127.0.0.1", port: 48234), only: id) == ["LAN"],
+              try destination.library.clip(id).text == clip.text else { throw RelayFailure.invalid }
+
+        let timeoutStarted = ContinuousClock.now
+        do {
+            _ = try await LANFrame.exchange(payload, endpoint: endpoint, pairing: false, timeout: 0.2, on: queue)
+            throw RelayFailure.invalid
+        } catch RelayFailure.unavailable {}
+        guard timeoutStarted.duration(to: .now) >= .milliseconds(190) else { throw RelayFailure.invalid }
+        try sender.library.delete(id)
+        try destination.library.delete(id)
+        print("PASS LAN cancellation preserves in-flight delivery for retry and timeout still closes stalled requests")
     }
 
     private static func testCopyDelivery(from sender: Exchange, to destination: Exchange) async throws {

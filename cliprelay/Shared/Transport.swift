@@ -36,11 +36,9 @@ final class Exchange {
     private var invitation: PairingCard?
     private var pairingRequest: (code: String, request: PairingRequest, peer: Peer, receipt: String?)?
     private var pairingAttempts = 0
-    private static let pairingFlag: UInt32 = 1 << 31
     private let forwardingAllowed: () -> Bool
     private let directoryAllowed: () -> Bool
     private let transferAllowed: () -> Bool
-    private static let maxLANFrame = Envelope.maxWire + 1024
     private struct Forward: Codable {
         let id: UUID
         let wire: Data
@@ -95,11 +93,11 @@ final class Exchange {
             c.stateUpdateHandler = { state in if case .cancelled = state {self.connections -= 1} }
             c.start(queue:self.io)
             self.io.asyncAfter(deadline:.now()+15){c.cancel()}
-            self.read(c) { data, pairing in
+            LANFrame.read(from: c) { data, pairing in
                 guard let data else {c.cancel();return}
                 do {
                     let ack = try pairing ? self.receivePairing(data) : self.receiveLAN(data)
-                    self.write(ack,on:c,pairing:pairing){_ in c.cancel()}
+                    LANFrame.write(ack, to: c, pairing: pairing) { _ in c.cancel() }
                 } catch {c.cancel()}
             }
         }
@@ -385,7 +383,7 @@ final class Exchange {
 
     private func sendPairingMessage(_ packet: Data, to endpoint: NWEndpoint) async throws -> String {
         try Task.checkCancellation()
-        let response = try await exchange(packet, endpoint: endpoint, pairing: true, timeout: 3)
+        let response = try await LANFrame.exchange(packet, endpoint: endpoint, pairing: true, timeout: 3, on: io)
         guard let value = String(data: response, encoding: .utf8) else { throw RelayFailure.invalid }
         return value
     }
@@ -495,7 +493,7 @@ final class Exchange {
         guard let endpoint = address ?? endpoint(for: owner) else { return }
         let nonce = UUID()
         let request = try Envelope.seal(Data(nonce.uuidString.utf8), from: me, to: owner, purpose: "directory-request")
-        let wire = try await exchange(request, endpoint: endpoint, pairing: false, timeout: 2)
+        let wire = try await LANFrame.exchange(request, endpoint: endpoint, pairing: false, timeout: 2, on: io)
         guard wire.count <= 16_384 else { throw RelayFailure.tooLarge }
         let (data, _) = try Codec.read(Envelope.self, wire).open(me, peers: [owner], purpose: "directory-update")
         let update = try Codec.read(MemberDirectory.self, data)
@@ -536,22 +534,6 @@ final class Exchange {
         if try library.deliveries.acceptTerminalReceipt(receipt, from: peer) { didUpdateDelivery?() }
         return (receipt.id, peer)
     }
-    private func write(_ data:Data,on c:NWConnection,pairing:Bool,done:@escaping (NWError?)->Void) {
-        var n=(UInt32(data.count) | (pairing ? Self.pairingFlag : 0)).bigEndian
-        c.send(content:withUnsafeBytes(of:&n){Data($0)}+data,completion:.contentProcessed(done))
-    }
-    private func read(_ c:NWConnection,done:@escaping(Data?, Bool)->Void) {
-        c.receive(minimumIncompleteLength:4,maximumLength:4){ header,_,_,error in
-            guard error==nil,let header,header.count==4 else {done(nil,false);return}
-            let frame=header.reduce(UInt32(0)){$0*256+UInt32($1)}
-            let pairing=frame & Self.pairingFlag != 0
-            let size=Int(frame & ~Self.pairingFlag)
-            guard size>0,size<=(pairing ? 4096 : Self.maxLANFrame) else {done(nil,pairing);return}
-            c.receive(minimumIncompleteLength:size,maximumLength:size){body,_,_,error in
-                done(error==nil && body?.count==size ? body:nil,pairing)
-            }
-        }
-    }
     func sendLAN(_ wire:Data,id:String,to peer:Peer,at address:NWEndpoint?=nil,purpose:String="ack") async throws {
         guard transferAllowed() else { throw RelayFailure.unavailable }
         let known = address ?? endpoint(for: peer)
@@ -562,7 +544,7 @@ final class Exchange {
         let endpoint = known
         #endif
         guard let endpoint else { throw RelayFailure.unavailable }
-        let ack = try await exchange(wire, endpoint: endpoint, pairing: false, timeout: purpose == "ack" && wire.count < 65_536 ? 2 : 8)
+        let ack = try await LANFrame.exchange(wire, endpoint: endpoint, pairing: false, timeout: purpose == "ack" && wire.count < 65_536 ? 2 : 8, on: io)
         let (receipt,_) = try Codec.read(Envelope.self,ack).open(me,peers:[peer],purpose:purpose)
         guard receipt == Data(id.utf8) else {throw RelayFailure.invalid}
     }
@@ -575,7 +557,7 @@ final class Exchange {
             try Task.checkCancellation()
             guard transferAllowed() else { throw RelayFailure.unavailable }
             let request = try Envelope.seal(receipt, from: me, to: peer, purpose: "lan-pull")
-            let wire = try await exchange(request, endpoint: endpoint, pairing: false, timeout: count == 0 && discoveredEndpoint == nil ? 3 : 8)
+            let wire = try await LANFrame.exchange(request, endpoint: endpoint, pairing: false, timeout: count == 0 && discoveredEndpoint == nil ? 3 : 8, on: io)
             let reply = try Codec.read(Envelope.self, wire)
             if let (done, _) = try? reply.open(me, peers: [peer], purpose: "lan-pull-done"), done.isEmpty { return count }
             let (body, sender) = try reply.open(me, peers: [peer])
@@ -611,7 +593,7 @@ final class Exchange {
         guard transferAllowed() else { throw RelayFailure.unavailable }
         let request = HistoryRequest(nonce: UUID(), id: id)
         let wire = try Envelope.seal(Codec.pack(request), from: me, to: hub, purpose: "history-request")
-        let reply = try await exchange(wire, endpoint: endpoint, pairing: false, timeout: id == nil ? 3 : 8)
+        let reply = try await LANFrame.exchange(wire, endpoint: endpoint, pairing: false, timeout: id == nil ? 3 : 8, on: io)
         try Task.checkCancellation()
         let (body, _) = try Codec.read(Envelope.self, reply).open(me, peers: [hub], purpose: "history-response")
         let response = try Codec.read(HistoryResponse<Value>.self, body)
@@ -619,27 +601,6 @@ final class Exchange {
         return response.value
     }
 
-    private func exchange(_ wire: Data, endpoint: NWEndpoint, pairing: Bool, timeout: TimeInterval) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            let c=NWConnection(to:endpoint,using:.tcp)
-            var finished=false
-            func finish(_ data:Data?) {
-                guard !finished else{return}; finished=true; c.stateUpdateHandler=nil; c.cancel()
-                if let data {continuation.resume(returning:data)} else {continuation.resume(throwing:RelayFailure.unavailable)}
-            }
-            c.stateUpdateHandler={state in
-                switch state {
-                case .ready: self.write(wire,on:c,pairing:pairing){error in
-                    if error != nil {finish(nil)} else {self.read(c){ data, responsePairing in finish(responsePairing == pairing ? data : nil) }}
-                }
-                case .failed, .cancelled:finish(nil)
-                default: break
-                }
-            }
-            c.start(queue:self.io)
-            self.io.asyncAfter(deadline:.now()+timeout){finish(nil)}
-        }
-    }
     func sendRelay(_ wire: Data, id: String, via hub: Peer, at address: NWEndpoint? = nil) async throws {
         guard let uuid = UUID(uuidString: id) else { throw RelayFailure.invalid }
         let packet = try Envelope.seal(Codec.pack(Forward(id: uuid, wire: wire)), from: me, to: hub, purpose: "forward")
@@ -691,12 +652,15 @@ final class Exchange {
 
     private func deliverQueuedWire(_ wire: Data, id: String, to peer: Peer, at address: NWEndpoint?,
                                    cloud: Cloud?, acknowledgement: String) async throws -> DeliveryRoute? {
+        try Task.checkCancellation()
         do {
             try await sendLAN(wire, id: id, to: peer, at: address, purpose: acknowledgement)
             return .lan
         } catch {
+            try Task.checkCancellation()
             guard transferAllowed() else { return nil }
-            if address == nil, await relay(wire, id: id, destination: peer) { return .relay }
+            if address == nil, try await relay(wire, id: id, destination: peer) { return .relay }
+            try Task.checkCancellation()
             guard transferAllowed() else { return nil }
             guard let cloud else { throw error }
             try await cloud.put(wire, peer.box, id)
@@ -719,14 +683,17 @@ final class Exchange {
         }
         return routes
     }
-    private func relay(_ wire: Data, id: String, destination: Peer) async -> Bool {
+    private func relay(_ wire: Data, id: String, destination: Peer) async throws -> Bool {
         guard let peers = try? library.devices.peers() else { return false }
         for hub in peers where hub.id != destination.id && endpoint(for: hub) != nil {
+            try Task.checkCancellation()
             guard transferAllowed() else { return false }
             do {
                 try await sendRelay(wire, id: id, via: hub)
                 return true
-            } catch { continue }
+            } catch {
+                try Task.checkCancellation()
+            }
         }
         return false
     }
@@ -743,6 +710,7 @@ final class Exchange {
         guard try library.devices.peers().contains(peer) else { throw RelayFailure.unauthorized }
         var routes: [String] = []
         for job in try library.deliveries.forwards(to: peer) {
+            try Task.checkCancellation()
             guard transferAllowed() else { break }
             guard let wire = try library.deliveries.forward(job.id, origin: job.origin, to: peer) else { continue }
             do {
@@ -751,6 +719,7 @@ final class Exchange {
                 try await sendLAN(packet, id: job.id, to: peer, at: address, purpose: "relay-delivery-ack")
                 routes.append("LAN")
             } catch {
+                try Task.checkCancellation()
                 guard transferAllowed() else { break }
                 guard let cloud else { throw error }
                 try await cloud.put(wire, peer.box, job.id)

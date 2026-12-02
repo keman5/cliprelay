@@ -65,6 +65,7 @@ extension Exchange {
             do { result.routes += try await flushForwarded(to: peer, cloud: cloud) }
             catch { result.recordFailure(from: peer) }
 
+            try Task.checkCancellation()
             if lanPull == .afterDelivery {
                 do { result.received += try await pullLAN(from: peer) }
                 catch { if cloud == nil { result.unavailable.append(peer.name) } }
@@ -72,6 +73,7 @@ extension Exchange {
         }
 
         if clipID == nil {
+            try Task.checkCancellation()
             var pullError: Error?
             if let cloud {
                 do { result.received += try await pull(cloud) }
@@ -83,6 +85,7 @@ extension Exchange {
             }
             if let pullError { throw pullError }
         }
+        try Task.checkCancellation()
         return result
     }
 }
