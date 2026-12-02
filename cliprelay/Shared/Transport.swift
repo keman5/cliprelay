@@ -450,18 +450,18 @@ final class Exchange {
     }
     private func save(_ data: Data, from peer: Peer) throws -> Clip {
         let clip=try Codec.read(Clip.self,data)
-        try library.save(clip,source:peer.name,received:true)
+        try library.receive(clip, source: peer.name)
         emit(.received(route: .lan, clipID: clip.id.uuidString))
         return clip
     }
     private func saveRelayed(_ clip: Clip, wire: Data, from peer: Peer, route: DeliveryRoute) throws {
-        var terminalReceipt: (TerminalReceipt, Peer, Data)?
+        var terminalReceipt: Library.PendingReceipt?
         if clip.relayReceiptRequested == true {
             let receipt = TerminalReceipt(id: UUID(), clip: clip.id, digest: Codec.hash(wire))
             let reply = try Envelope.seal(Codec.pack(receipt), from: me, to: peer, purpose: TerminalReceipt.purpose)
             terminalReceipt = (receipt, peer, reply)
         }
-        try library.save(clip, source: peer.name, received: true, terminalReceipt: terminalReceipt)
+        try library.receive(clip, source: peer.name, receipt: terminalReceipt)
         emit(.received(route: route, clipID: clip.id.uuidString))
     }
     private func receiveTerminalReceipt(_ envelope: Envelope, peers: [Peer], expectedID: UUID? = nil) throws -> (id: UUID, peer: Peer)? {
@@ -549,7 +549,7 @@ final class Exchange {
         try await sendLAN(packet, id: id, to: hub, at: address, purpose: "forward-ack")
     }
     func queue(_ clip: Clip, to peers: [Peer]) throws {
-        try library.save(clip, source: "Local", targeted: (me, peers))
+        try library.queueTargeted(clip, from: me, to: peers)
     }
 
     func prepareCopies(to peer: Peer) throws {

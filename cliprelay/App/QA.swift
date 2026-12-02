@@ -598,9 +598,9 @@ enum QA {
         try library.saveCopies([capture], source: "QA")
         var remote = Clip.text("Received with source metadata")
         remote.sourceDevice = local == .iPad ? SourceDevice.macMini.rawValue : SourceDevice.iPad.rawValue
-        try library.save(remote, source: "Renamed peer", received: true)
+        try library.receive(remote, source: "Renamed peer")
         let legacy = Clip.text("Received without source metadata")
-        try library.save(legacy, source: "MacBook", received: true)
+        try library.receive(legacy, source: "MacBook")
         let oldLocal = Clip.text("Local history from before source metadata")
         _ = try library.importArchive([(oldLocal, "Local", false)])
         do {
@@ -659,7 +659,7 @@ enum QA {
         let pending = Clip.text("Expired queued copy")
         let cached = Clip.text("Expired cached copy")
         let future = Clip.text("Unexpired copy")
-        try library.save(pending, source: "QA", sendToPeers: true)
+        try library.save(pending, source: "QA", mode: .sendToPeers)
         try library.cacheHubClip(cached, entry: HubHistoryEntry(id: cached.id, pinned: true, expires: .distantPast), from: hub)
         try library.save(future, source: "QA")
         try library.setExpiry(pending.id.uuidString, after: 0, now: .distantPast)
@@ -716,14 +716,14 @@ enum QA {
             BEGIN SELECT RAISE(ABORT, 'test rejection'); END
             """)
         do {
-            try writer.save(target, source: "QA", targeted: (sender, [first, second]))
+            try writer.queueTargeted(target, source: "QA", from: sender, to: [first, second])
             throw RelayFailure.invalid
         } catch RelayFailure.storage {
             guard try !reader.history().contains(where: { $0.id == targetID }),
                   try reader.deliveries.deliveryStates(targetID).isEmpty else { throw RelayFailure.invalid }
         }
         try fixture.run("DROP TRIGGER reject_second_delivery")
-        try writer.save(target, source: "QA", targeted: (sender, [first, second]))
+        try writer.queueTargeted(target, source: "QA", from: sender, to: [first, second])
         guard try reader.deliveries.deliveryStates(targetID) == [first.id: .pending, second.id: .pending],
               try writer.deliveries.claimPending(targetID, to: first) != nil,
               try !writer.deliveries.cancelPendingDelivery(targetID, to: first) else { throw RelayFailure.invalid }
@@ -738,7 +738,7 @@ enum QA {
         try writer.devices.setDirectoryTrust(true, for: hub.id)
         let initial = MemberDirectory(nonce: UUID(), revision: 1, members: [sender.peer, member])
         try writer.devices.applyDirectory(initial, from: hub, selfID: sender.peer.id)
-        try writer.save(target, source: "QA", targeted: (sender, [member]))
+        try writer.queueTargeted(target, source: "QA", from: sender, to: [member])
         let update = MemberDirectory(nonce: UUID(), revision: 2, members: [sender.peer])
         try fixture.run("""
             CREATE TRIGGER reject_job_prune BEFORE DELETE ON pending
@@ -841,8 +841,8 @@ enum QA {
         newer.date = original.date.addingTimeInterval(1)
         try library.saveCopies([original], source: "Notes")
         try library.pin(original.id.uuidString)
-        try library.save(newer, source: device.peer.name, received: true)
-        try library.save(original, source: "Old retry", received: true)
+        try library.receive(newer, source: device.peer.name)
+        try library.receive(original, source: "Old retry")
         let reopened = try Library(dir)
         let visible = try reopened.page()
         guard visible.count == 1, visible.first?.id == newer.id.uuidString,
@@ -892,7 +892,7 @@ enum QA {
                             bytes: Data(#"{\rtf1 Same content}"#.utf8), plain: copiedAfterDeletion.text)
         try library.saveCopies([richCopy], source: "Notes")
         let remoteCopy = Clip.text("Same content")
-        try library.save(remoteCopy, source: device.peer.name, received: true)
+        try library.receive(remoteCopy, source: device.peer.name)
         let connection = try SQLiteConnection(dir.appendingPathComponent(Library.databaseFilename), readOnly: true)
         let inherited = try connection.query("SELECT expires,expiry_seconds FROM clips WHERE id IN (?,?)",
                                              [.text(richCopy.id.uuidString), .text(remoteCopy.id.uuidString)]) {
@@ -1007,7 +1007,7 @@ enum QA {
         disabled.onEvent = { sentEvents.append($0) }
         let intended = Clip.text("Manual synchronization item")
         let waiting = Clip.text("Unrelated automatic backlog")
-        try disabled.library.save(waiting, source: "QA", sendToPeers: true)
+        try disabled.library.save(waiting, source: "QA", mode: .sendToPeers)
         try disabled.queue(intended, to: [pairedHub])
         let paused = try await disabled.synchronize(
             [pairedHub], sending: intended.id, cloud: nil, lanPull: .none, shouldContinue: { false }
@@ -1040,7 +1040,7 @@ enum QA {
         guard (try? await pullClient.pullLAN(from: hub.me.peer)) == nil else { throw RelayFailure.invalid }
         try hub.library.devices.pair(pullClient.me.peer)
         let outgoing = Clip.text("Queued clipboard item")
-        try hub.library.save(outgoing, source: "QA", sendToPeers: true)
+        try hub.library.save(outgoing, source: "QA", mode: .sendToPeers)
         let localOnly = Clip.text("Local clipboard history")
         try hub.library.save(localOnly, source: "QA")
         let pulled = try await pullClient.pullLAN(from: hub.me.peer)

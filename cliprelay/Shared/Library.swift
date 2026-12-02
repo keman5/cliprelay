@@ -51,42 +51,55 @@ final class Library {
         }).first else { throw RelayFailure.storage }
         return value
     }
-    // Incoming messages and archives retain their original IDs for retries and acknowledgements.
-    func save(_ clip: Clip, source: String, sendToPeers: Bool = false, received: Bool = false,
-              privateToDevice: Bool = false, targeted: (sender: Identity, peers: [Peer])? = nil,
-              terminalReceipt: (receipt: TerminalReceipt, peer: Peer, wire: Data)? = nil) throws {
+    enum LocalSave {
+        case history
+        case privateToDevice
+        case sendToPeers
+    }
+
+    typealias PendingReceipt = (receipt: TerminalReceipt, peer: Peer, wire: Data)
+
+    func save(_ clip: Clip, source: String, mode: LocalSave = .history) throws {
+        try writeClip(clip, source: source, origin: .local, privateToDevice: mode == .privateToDevice) { id, _ in
+            if mode == .sendToPeers { try deliveries.enqueueSharedCopies(id) }
+        }
+    }
+
+    func receive(_ clip: Clip, source: String, receipt: PendingReceipt? = nil) throws {
+        try writeClip(clip, source: source, origin: .received) { _, _ in
+            if let receipt { try deliveries.enqueueReceipt(receipt.receipt, to: receipt.peer, wire: receipt.wire) }
+        }
+    }
+
+    func queueTargeted(_ clip: Clip, source: String = "Local", from sender: Identity, to peers: [Peer]) throws {
+        try writeClip(clip, source: source, origin: .local, privateToDevice: true) { id, alreadyStored in
+            let allowed = try devices.peers()
+            guard !peers.isEmpty, peers.allSatisfy(allowed.contains) else { throw RelayFailure.unauthorized }
+            try deliveries.enqueueTargeted(self.clip(id), clipID: id, from: sender, to: peers, resending: alreadyStored)
+        }
+    }
+
+    // Received clips keep their original IDs for retries and acknowledgements.
+    private func writeClip(_ clip: Clip, source: String, origin: StoredClip.Origin, privateToDevice: Bool = false,
+                           afterSave: (String, Bool) throws -> Void) throws {
         try database.write {
             try clip.validate()
             let id = clip.id.uuidString
             let alreadyStored = try StoredClip.containsMatchingID(for: clip, in: database)
             if !alreadyStored {
                 let key = clip.historyContentKey
+                let received = origin == .received
                 let duplicate = received ? try database.query("SELECT id FROM clipboard_history WHERE content_key=?", [.text(key)]) {
                     SQLiteColumn.text($0, 0)
                 }.first : nil
-                try StoredClip.insert(clip, source: source, key: key, origin: received ? .received : .local,
+                try StoredClip.insert(clip, source: source, key: key, origin: origin,
                                       captured: received ? .now : nil, into: database)
-                if let duplicate {
-                    try StoredClip.inheritExpiry(from: duplicate, to: id, in: database)
-                }
+                if let duplicate { try StoredClip.inheritExpiry(from: duplicate, to: id, in: database) }
             }
-            if sendToPeers {
-                try deliveries.enqueueSharedCopies(id)
-            }
-            if privateToDevice || clip.deviceOnly == true || targeted != nil {
+            if privateToDevice || clip.deviceOnly == true {
                 try database.run("INSERT OR IGNORE INTO private_clips VALUES(?)", [.text(id)])
             }
-            if let targeted {
-                let allowed = try devices.peers()
-                guard !targeted.peers.isEmpty, targeted.peers.allSatisfy(allowed.contains) else {
-                    throw RelayFailure.unauthorized
-                }
-                try deliveries.enqueueTargeted(self.clip(id), clipID: id, from: targeted.sender, to: targeted.peers,
-                                               resending: alreadyStored)
-            }
-            if let (receipt, peer, wire) = terminalReceipt {
-                try deliveries.enqueueReceipt(receipt, to: peer, wire: wire)
-            }
+            try afterSave(id, alreadyStored)
             try capacity.pruneAfterSave(protecting: [id])
         }
     }

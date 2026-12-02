@@ -69,10 +69,10 @@ import Network
                     let remote = try Identity(secret: Data(repeating: 43, count: 32), name: "Studio Mac").peer
                     try library.devices.pair(remote)
                     let note = Clip.text("项目会议纪要 · 周三确认交付时间")
-                    try library.save(note, source: "Studio Mac", received: true)
+                    try library.receive(note, source: "Studio Mac")
                     try library.pin(note.id.uuidString)
                     try library.save(.text("下周购物清单：咖啡豆、燕麦和柑橘。出门前再看一下冰箱里的牛奶，还要记得带上购物袋。提醒自己去熟悉的那家水果店，如果还有熟透的柑橘就带几个回家，放在餐桌上。清单里最后一项的英文是 tangerine。"), source: "Local")
-                    try library.save(.text("https://developer.apple.com/design"), source: "Studio Mac", received: true)
+                    try library.receive(.text("https://developer.apple.com/design"), source: "Studio Mac")
                     try library.save(.text("let accent = Color.indigo"), source: "Local")
                 }
                 if ProcessInfo.processInfo.arguments.contains("--fixture-source-devices"), let library {
@@ -80,14 +80,14 @@ import Network
                     known.sourceDevice = SourceDevice.macMini.rawValue
                     var unknown = Clip.text("Unknown source fixture")
                     unknown.sourceDevice = "futureDevice"
-                    try library.save(known, source: "Studio Mac", received: true)
-                    try library.save(unknown, source: "Studio Mac", received: true)
+                    try library.receive(known, source: "Studio Mac")
+                    try library.receive(unknown, source: "Studio Mac")
                     _ = try library.importArchive([(Clip.text("Legacy source fixture"), "Local", false)])
                 }
                 if ProcessInfo.processInfo.arguments.contains("--pending-notice") { showPhoneToast("Pending · Studio Mac") }
                 if ProcessInfo.processInfo.arguments.contains("--received-toast"), let library {
                     let clip = Clip.text("Received clipboard fixture")
-                    try library.save(clip, source: "Studio Mac", received: true)
+                    try library.receive(clip, source: "Studio Mac")
                     showPhoneToast(ClipRelayPreferences.localized("Received"), clipID: clip.id.uuidString)
                 }
                 reload()

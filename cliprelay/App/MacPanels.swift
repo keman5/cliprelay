@@ -272,7 +272,7 @@ struct MacPairingTest: View {
         do {
             guard let library = model.library else { throw RelayFailure.storage }
             let clip = Clip.text("随贴同步测试")
-            try library.save(clip, source: "Local", privateToDevice: true)
+            try library.save(clip, source: "Local", mode: .privateToDevice)
             let id = clip.id.uuidString
             testID = id
             await model.sendStoredClip(id, to: peer, feedback: { message in

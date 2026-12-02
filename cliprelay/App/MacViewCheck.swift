@@ -1537,7 +1537,7 @@ enum MacViewCheck {
         let receipt = TerminalReceipt(id: UUID(), clip: fresh.id, digest: "qa")
         let wire = Data([1, 2, 3])
         let before = try library.usage()
-        try library.save(fresh, source: "QA", terminalReceipt: (receipt, peer, wire))
+        try library.receive(fresh, source: "QA", receipt: (receipt, peer, wire))
         let queued = try library.usage()
         guard queued.jobs == before.jobs + 1, queued.queuedBytes == before.queuedBytes + Int64(wire.count)
         else { throw RelayFailure.invalid }
