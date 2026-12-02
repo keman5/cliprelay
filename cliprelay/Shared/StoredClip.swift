@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 enum StoredClip {
     enum Origin {
@@ -126,7 +127,51 @@ enum StoredClip {
             """, [.text(previousID), .text(id)])
     }
 
-    static func markRecent(_ id: String, in database: SQLiteConnection) throws {
+    private static let sameContent = "content_key=(SELECT content_key FROM clips WHERE id=?)"
+
+    static func contentIDs(matching id: String, in database: SQLiteConnection) throws -> [String] {
+        try database.query("SELECT id FROM clips WHERE \(sameContent)", [.text(id)]) {
+            SQLiteColumn.text($0, 0)
+        }
+    }
+
+    static func burnsAfterUse(_ id: String, in database: SQLiteConnection) throws -> Bool {
+        try database.query("SELECT MAX(burn) FROM clips WHERE \(sameContent) AND \(unexpired())", [.text(id)]) {
+            sqlite3_column_int($0, 0) != 0
+        }.first ?? false
+    }
+
+    static func recordUse(_ id: String, at date: Date, in database: SQLiteConnection) throws {
+        try markRecent(id, in: database)
+        try database.run("UPDATE clips SET last_copied=CAST(? AS REAL) WHERE id=?",
+                         [.text(String(date.timeIntervalSince1970)), .text(id)])
+    }
+
+    static func setBurn(_ id: String, _ enabled: Bool, in database: SQLiteConnection) throws {
+        try database.run("UPDATE clips SET burn=CAST(? AS INTEGER) WHERE \(sameContent)",
+                         [.text(enabled ? "1" : "0"), .text(id)])
+    }
+
+    static func setExpiry(_ id: String, after seconds: TimeInterval?, at date: Date, in database: SQLiteConnection) throws {
+        let expiry = seconds.map { String(floor(date.timeIntervalSince1970 + $0)) } ?? ""
+        try database.run("""
+            UPDATE clips SET expires=CAST(NULLIF(?, '') AS REAL), expiry_seconds=CAST(NULLIF(?, '') AS REAL)
+            WHERE \(sameContent)
+            """, [.text(expiry), .text(seconds.map { String($0) } ?? ""), .text(id)])
+    }
+
+    static func togglePin(_ id: String, in database: SQLiteConnection) throws {
+        try database.run("""
+            UPDATE clips SET pinned=1-(SELECT history_pinned FROM clipboard_history WHERE \(sameContent))
+            WHERE \(sameContent) AND \(unexpired())
+            """, [.text(id), .text(id)])
+    }
+
+    static func setPinned(_ id: String, in database: SQLiteConnection) throws {
+        try database.run("UPDATE clips SET pinned=1 WHERE \(sameContent)", [.text(id)])
+    }
+
+    private static func markRecent(_ id: String, in database: SQLiteConnection) throws {
         try database.run("UPDATE clips SET rowid=(SELECT MAX(rowid)+1 FROM clips) WHERE id=?", [.text(id)])
     }
 

@@ -986,6 +986,21 @@ enum QA {
         guard inherited.count == 2, inherited.allSatisfy({ $0 == (now.timeIntervalSince1970 + 120, 120) })
         else { throw RelayFailure.invalid }
         print("PASS archive replays preserve the original payload and duplicate copies inherit expiry")
+
+        let matchingIDs = Set([id, richCopy.id.uuidString, remoteCopy.id.uuidString])
+        try library.setPinned([id, richCopy.id.uuidString])
+        try library.setBurn(remoteCopy.id.uuidString, true)
+        let protected = try connection.query("SELECT id FROM clips WHERE pinned=1 AND burn=1") { SQLiteColumn.text($0, 0) }
+        guard Set(protected) == matchingIDs else { throw RelayFailure.invalid }
+
+        do {
+            try library.useClip(id) { _ in throw RelayFailure.unavailable }
+            throw RelayFailure.invalid
+        } catch RelayFailure.unavailable {}
+        guard try library.existingHistoryIDs() == matchingIDs else { throw RelayFailure.invalid }
+        try library.useClip(id) { _ in }
+        guard try library.existingHistoryIDs().isEmpty else { throw RelayFailure.invalid }
+        print("PASS pin and burn affect all formats of the same content, and a failed copy preserves them")
     }
     #if os(macOS)
     @MainActor private static func testListenerRecovery(_ exchange: Exchange, occupiedPort: UInt16) async throws {

@@ -236,32 +236,22 @@ final class Library {
     func useClip(_ id: String, _ use: (Clip) throws -> Void) throws {
         try database.write {
             let clip = try self.clip(id)
-            let burn = try database.query("SELECT MAX(burn) FROM clips WHERE content_key=(SELECT content_key FROM clips WHERE id=?) AND \(StoredClip.unexpired())", [.text(id)]) {
-                sqlite3_column_int($0, 0) != 0
-            }.first ?? false
+            let burn = try StoredClip.burnsAfterUse(id, in: database)
             try use(clip)
             if burn {
                 try removeMatchingClips(id)
             } else {
-                try StoredClip.markRecent(id, in: database)
-                try database.run("UPDATE clips SET last_copied=CAST(? AS REAL) WHERE id=?",
-                        [.text(String(Date.now.timeIntervalSince1970)), .text(id)])
+                try StoredClip.recordUse(id, at: .now, in: database)
             }
         }
     }
 
     func setBurn(_ id: String, _ enabled: Bool) throws {
-        try database.run("UPDATE clips SET burn=CAST(? AS INTEGER) WHERE content_key=(SELECT content_key FROM clips WHERE id=?)",
-                [.text(enabled ? "1" : "0"), .text(id)])
+        try StoredClip.setBurn(id, enabled, in: database)
     }
 
     func setExpiry(_ id: String, after seconds: TimeInterval?, now: Date = .now) throws {
-        let expiry = seconds.map { String(floor(now.timeIntervalSince1970 + $0)) } ?? ""
-        try database.run("""
-                UPDATE clips SET expires=CAST(NULLIF(?, '') AS REAL), expiry_seconds=CAST(NULLIF(?, '') AS REAL)
-                WHERE content_key=(SELECT content_key FROM clips WHERE id=?)
-                """,
-                [.text(expiry), .text(seconds.map { String($0) } ?? ""), .text(id)])
+        try StoredClip.setExpiry(id, after: seconds, at: now, in: database)
     }
 
     func purgeExpired() throws {
@@ -291,19 +281,12 @@ final class Library {
     }
 
     func pin(_ id: String) throws {
-        try database.run("""
-            UPDATE clips SET pinned=1-(SELECT history_pinned FROM clipboard_history
-                WHERE content_key=(SELECT content_key FROM clips WHERE id=?))
-            WHERE content_key=(SELECT content_key FROM clips WHERE id=?)
-            AND \(StoredClip.unexpired())
-            """, [.text(id), .text(id)])
+        try StoredClip.togglePin(id, in: database)
     }
 
     func setPinned(_ ids: Set<String>) throws {
         try database.write {
-            for id in ids {
-                try database.run("UPDATE clips SET pinned=1 WHERE content_key=(SELECT content_key FROM clips WHERE id=?)", [.text(id)])
-            }
+            for id in ids { try StoredClip.setPinned(id, in: database) }
         }
     }
 
@@ -316,10 +299,9 @@ final class Library {
     }
 
     private func removeMatchingClips(_ id: String) throws {
-        let ids = try database.query("SELECT id FROM clips WHERE content_key=(SELECT content_key FROM clips WHERE id=?)", [.text(id)]) {
-            SQLiteColumn.text($0, 0)
+        for id in try StoredClip.contentIDs(matching: id, in: database) {
+            try removeClip(id)
         }
-        for id in ids { try removeClip(id) }
     }
 
     private func removeClip(_ id: String) throws {
