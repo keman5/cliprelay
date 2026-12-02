@@ -82,7 +82,7 @@ enum MacViewCheck {
         model.reload()
         try render(MacWorkspace(model: model), size: NSSize(width: 860, height: 520), in: window, name: "history-long")
         try checkDetailHover(model, in: window)
-        if let detail = try model.library?.macHistory().first {
+        if let detail = try model.library?.history().first {
             try render(MacClipDetail(model: model, row: detail), size: NSSize(width: 374, height: 510), in: window, name: "menu-detail-long")
         }
         print("PASS hidden Mac workspace pages and menu layout")
@@ -784,10 +784,10 @@ enum MacViewCheck {
         }
         try library.saveCopies(clips, source: "Search QA")
         let matchingID = clips[144].id.uuidString
-        guard try library.macHistory().count == 1_000 else { throw RelayFailure.invalid }
+        guard try library.history().count == 1_000 else { throw RelayFailure.invalid }
         for query in ["uniqueenglishneedle", "唯一中文关键词", "absentneedle"] {
             let start = ContinuousClock.now
-            let results = try library.macHistory(search: query)
+            let results = try library.history(search: query)
             let expected = query == "absentneedle" ? [] : [matchingID]
             guard results.map(\.id) == expected else { throw RelayFailure.invalid }
             print("PASS 1,000 × \(prefix.utf8.count)-byte history search (\(query)) in \(start.duration(to: .now))")
@@ -896,7 +896,7 @@ enum MacViewCheck {
         try press("f", key: kVK_ANSI_F)
         guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { throw RelayFailure.invalid }
         try press("v", key: kVK_ANSI_V)
-        guard try library.macHistory().map(\.name) == [text], window.firstResponder === editor, !window.isVisible else {
+        guard try library.history().map(\.name) == [text], window.firstResponder === editor, !window.isVisible else {
             print("FAIL Command-V should leave history alone while menu search is focused")
             throw RelayFailure.invalid
         }
@@ -962,14 +962,14 @@ enum MacViewCheck {
         guard pasteboard.writeObjects([rich]), editor.readSelection(from: pasteboard) else { throw RelayFailure.invalid }
         pasteboard.clearContents()
         guard pasteboard.setString("Composer plain text", forType: .string), editor.readSelection(from: pasteboard),
-              editor.string == "Composer plain text", try library.macHistory(search: "composer-file").isEmpty else {
+              editor.string == "Composer plain text", try library.history(search: "composer-file").isEmpty else {
             print("FAIL paste should preserve the editable text and wait for submission")
             throw RelayFailure.invalid
         }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
-        let previousRows = Set(try library.macHistory().map(\.id))
+        let previousRows = Set(try library.history().map(\.id))
         editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        let submitted = try library.macHistory().filter { !previousRows.contains($0.id) }.map { try library.clip($0.id) }
+        let submitted = try library.history().filter { !previousRows.contains($0.id) }.map { try library.clip($0.id) }
         guard submitted.count == 5,
               submitted.contains(where: { $0.kind == "Image" && $0.bytes == png }),
               submitted.contains(where: { $0.kind == "Image" && $0.bytes == jpeg }),
@@ -1208,7 +1208,7 @@ enum MacViewCheck {
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
-        guard let library = model.library, let row = try library.macHistory().first,
+        guard let library = model.library, let row = try library.history().first,
               let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                                            timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                            characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}",
@@ -1257,7 +1257,7 @@ enum MacViewCheck {
         let first = Clip.text(String(repeating: "a", count: 85) + " full text match")
         let second = Clip.text("Keep me")
         let ids = try library.saveCopies([first, second], source: "Local")
-        guard try library.macHistory(search: "full text match").map(\.id) == [first.id.uuidString] else {
+        guard try library.history(search: "full text match").map(\.id) == [first.id.uuidString] else {
             throw RelayFailure.invalid
         }
         try library.setPinned(ids)
@@ -1266,13 +1266,13 @@ enum MacViewCheck {
             try library.useClip(first.id.uuidString) { _ in throw RelayFailure.unavailable }
             throw RelayFailure.invalid
         } catch RelayFailure.unavailable {}
-        guard try library.macHistory().allSatisfy(\.pinned) else { throw RelayFailure.invalid }
+        guard try library.history().allSatisfy(\.pinned) else { throw RelayFailure.invalid }
         try library.useClip(first.id.uuidString) { clip in
             guard clip.bytes == first.bytes else { throw RelayFailure.invalid }
         }
-        guard try library.macHistory().map(\.id) == [second.id.uuidString] else { throw RelayFailure.invalid }
+        guard try library.history().map(\.id) == [second.id.uuidString] else { throw RelayFailure.invalid }
         try library.setExpiry(second.id.uuidString, after: 300, now: Date.now.addingTimeInterval(-600))
-        guard try library.macHistory().isEmpty else { throw RelayFailure.invalid }
+        guard try library.history().isEmpty else { throw RelayFailure.invalid }
         print("PASS full-text search, bulk pin, burn after successful copy, and local expiry")
     }
 
@@ -1357,11 +1357,11 @@ enum MacViewCheck {
         guard png.macFormat == "PNG", rtf.macFormat == "RTF" else { throw RelayFailure.invalid }
         _ = try library.saveCopies([first, second], source: "Local")
         var history = MacHistorySession()
-        history.update(try library.macHistory())
+        history.update(try library.history())
         let initialDate = history.rows.last?.macDisplayDate
         try library.useClip(first.id.uuidString) { _ in }
-        history.update(try library.macHistory())
-        let stored = try Library(root).macHistory()
+        history.update(try library.history())
+        let stored = try Library(root).history()
         guard history.rows.map(\.id) == [second, first].map({ $0.id.uuidString }),
               history.rows.last?.macDisplayDate == initialDate,
               history.rows.last?.lastCopied == nil,
@@ -1375,16 +1375,16 @@ enum MacViewCheck {
               reopened.rows.first?.lastCopied == stored.first?.lastCopied else { throw RelayFailure.invalid }
         _ = try library.saveCopies([third], source: "Local")
         try library.useClip(first.id.uuidString) { _ in }
-        history.update(try library.macHistory())
+        history.update(try library.history())
         guard history.rows.map(\.id) == [third, second, first].map({ $0.id.uuidString }) else { throw RelayFailure.invalid }
         _ = try library.saveCopies([first], source: "TextEdit")
-        history.update(try library.macHistory())
+        history.update(try library.history())
         guard history.rows.map(\.id) == [third, second, first].map({ $0.id.uuidString }),
-              try history.ordered(library.macHistory(search: "First")).first?.macDisplayDate == initialDate else {
+              try history.ordered(library.history(search: "First")).first?.macDisplayDate == initialDate else {
             throw RelayFailure.invalid
         }
         try library.pin(first.id.uuidString)
-        history.update(try library.macHistory())
+        history.update(try library.history())
         guard history.rows.first?.id == first.id.uuidString, history.rows.first?.pinned == true else { throw RelayFailure.invalid }
         print("PASS copy order and timestamps stay stable until reopening, including search results")
     }
@@ -1436,9 +1436,9 @@ enum MacViewCheck {
         pasteboard.clearContents()
         guard pasteboard.writeObjects([file as NSURL, pdf as NSURL]) else { throw RelayFailure.invalid }
         try model.recordClipboardCopies(in: pasteboard, source: "QA")
-        guard model.rows.count == 2, model.rows.allSatisfy({ $0.kind == "File" }),
-              let note = model.rows.first(where: { $0.name == "notes.txt" }),
-              let document = model.rows.first(where: { $0.name == "example.pdf" }),
+        guard model.macHistoryRows.count == 2, model.macHistoryRows.allSatisfy({ $0.kind == "File" }),
+              let note = model.macHistoryRows.first(where: { $0.name == "notes.txt" }),
+              let document = model.macHistoryRows.first(where: { $0.name == "example.pdf" }),
               ClipAttachment(try library.clip(note.id)).byteCount == text.count,
               ClipAttachment(try library.clip(document.id)).symbol == "doc.richtext"
         else { throw RelayFailure.invalid }
@@ -1454,7 +1454,7 @@ enum MacViewCheck {
         pasteboard.clearContents()
         guard pasteboard.writeObjects([item]) else { throw RelayFailure.invalid }
         try model.recordClipboardCopies(in: pasteboard, source: "QA")
-        guard let imageRow = model.rows.first, imageRow.kind == "Image" else { throw RelayFailure.invalid }
+        guard let imageRow = model.macHistoryRows.first, imageRow.kind == "Image" else { throw RelayFailure.invalid }
         let attachment = ClipAttachment(try library.clip(imageRow.id))
         guard attachment.thumbnail?.width == 4, attachment.byteCount == png.count,
               try library.sharedSends(peer).isEmpty else { throw RelayFailure.invalid }
@@ -1465,7 +1465,7 @@ enum MacViewCheck {
         pasteboard.clearContents()
         guard pasteboard.writeObjects([file as NSURL, privateItem]),
               (try? model.recordClipboardCopies(in: pasteboard, source: "QA")) == nil,
-              model.rows.count == 3 else { throw RelayFailure.invalid }
+              model.macHistoryRows.count == 3 else { throw RelayFailure.invalid }
 
         func captureText(_ value: String) throws {
             pasteboard.clearContents()
@@ -1473,13 +1473,13 @@ enum MacViewCheck {
             try model.recordClipboardCopies(in: pasteboard, source: "QA")
         }
         try captureText("Keep one copy")
-        guard let original = model.rows.first else { throw RelayFailure.invalid }
+        guard let original = model.macHistoryRows.first else { throw RelayFailure.invalid }
         try captureText("Newer copy")
         try library.pin(original.id)
         model.reload()
-        let movesWhenPinned = model.rows.first?.id == original.id && model.rows.first?.pinned == true
+        let movesWhenPinned = model.macHistoryRows.first?.id == original.id && model.macHistoryRows.first?.pinned == true
         try captureText("Keep one copy")
-        let matches = model.rows.filter { $0.name == "Keep one copy" }
+        let matches = model.macHistoryRows.filter { $0.name == "Keep one copy" }
         guard matches.map(\.id) == [original.id], matches.first?.pinned == true,
               try library.sharedSends(peer).isEmpty else {
             print("FAIL copying identical content must reuse its pinned history entry without queuing a delivery")
@@ -1491,7 +1491,7 @@ enum MacViewCheck {
         }
         try library.pin(original.id)
         model.reload()
-        guard model.rows.first?.id == original.id, model.rows.first?.pinned == false else {
+        guard model.macHistoryRows.first?.id == original.id, model.macHistoryRows.first?.pinned == false else {
             print("FAIL recopying must refresh the item's recency after unpinning")
             throw RelayFailure.invalid
         }

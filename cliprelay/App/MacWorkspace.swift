@@ -93,7 +93,7 @@ struct MacWorkspace: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     heading("Menu")
-                    item(.history, count: (try? model.library?.recordCount(kind: "")) ?? model.rows.count)
+                    item(.history, count: model.macHistoryRows.count)
                         .macFeedbackTarget("workspace.history")
                     heading("Manage")
                     item(.devices, count: model.peers.count)

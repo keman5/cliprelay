@@ -134,10 +134,10 @@ struct PhoneHistory: View {
             searching = !query.isEmpty
             do {
                 let result: [Summary]
-                if query.isEmpty { result = try library.macHistory() }
+                if query.isEmpty { result = try library.history() }
                 else {
                     try await Task.sleep(for: .milliseconds(160))
-                    result = try await Library.searchMacHistory(in: library.root, for: query)
+                    result = try await Library.searchHistory(in: library.root, for: query)
                 }
                 try Task.checkCancellation()
                 found = result
@@ -408,7 +408,7 @@ private struct PhoneDetail: View {
         }
         .task(id: model.phoneRevision) {
             do {
-                guard let current = try model.library?.macHistory().first(where: { $0.id == original.id }) else { dismiss(); return }
+                guard let current = try model.library?.history().first(where: { $0.id == original.id }) else { dismiss(); return }
                 row = current
                 if clip == nil {
                     let item = try model.storedClip(current.id)

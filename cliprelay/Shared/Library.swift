@@ -630,17 +630,17 @@ final class Library {
         sqlite3_busy_timeout(db, 3000)
     }
 
-    func macHistory(search: String = "") throws -> [Summary] {
-        if !search.isEmpty { return try Self.scanMacHistory(in: root, for: search) }
+    func history(search: String = "") throws -> [Summary] {
+        if !search.isEmpty { return try Self.scanHistory(in: root, for: search) }
         try purgeExpired()
         return try query("SELECT \(Self.summaryColumns) FROM clipboard_history ORDER BY history_pinned DESC, history_rowid DESC", [], summary)
     }
 
-    @concurrent static func searchMacHistory(in root: URL, for search: String) async throws -> [Summary] {
-        try scanMacHistory(in: root, for: search)
+    @concurrent static func searchHistory(in root: URL, for search: String) async throws -> [Summary] {
+        try scanHistory(in: root, for: search)
     }
 
-    private static func scanMacHistory(in root: URL, for search: String) throws -> [Summary] {
+    private static func scanHistory(in root: URL, for search: String) throws -> [Summary] {
         try Task.checkCancellation()
         // A WAL reader keeps full-text scans off the connection used for clipboard writes and UI reads.
         let reader = try Library(readOnly: root)

@@ -419,7 +419,7 @@ struct MenuContent: View {
             return
         }
         do {
-            let rows = try await Library.searchMacHistory(in: root, for: request.query)
+            let rows = try await Library.searchHistory(in: root, for: request.query)
             guard !Task.isCancelled, search == request else { return }
             matches = (request, session.ordered(rows))
         } catch {

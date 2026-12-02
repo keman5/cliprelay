@@ -15,7 +15,6 @@ import Network
 #endif
 
 @MainActor final class Model: ObservableObject {
-    @Published var rows: [Summary] = []
     @Published var peers: [Peer] = []
     @Published var notice = "" {
         didSet {
@@ -24,10 +23,6 @@ import Network
             #endif
         }
     }
-    @Published var filter = ""
-    @Published var search = ""
-    @Published var page = 0
-    @Published private(set) var hasNextPage = false
     @Published var ready = false
     @Published var busy = false
     #if os(iOS)
@@ -181,25 +176,19 @@ import Network
     func reload() {
         guard let library else { return }
         do {
-            let count = try library.recordCount(kind: filter, search: search)
-            let lastPage = max(0, count - 1) / 30
-            if page > lastPage { page = lastPage }
-            let pageRows = try library.page(kind: filter, search: search, offset: page * 30, pinnedFirst: true)
-            if rows != pageRows { rows = pageRows }
-            if hasNextPage != (page < lastPage) { hasNextPage = page < lastPage }
+            try library.purgeExpired()
             let paired = try library.peers()
             if peers != paired { peers = paired }
-            #if os(macOS)
             let version = try library.changeVersion()
+            #if os(macOS)
             if macHistoryLibrary !== library || macHistoryVersion != version {
-                let history = try library.macHistory()
+                let history = try library.history()
                 macHistoryLibrary = library
                 macHistoryVersion = version
                 if macHistoryRows != history { macHistoryRows = history }
                 else { objectWillChange.send() }
             }
             #else
-            let version = try library.changeVersion()
             if version != phoneVersion { phoneVersion = version; phoneRevision += 1 }
             #endif
         } catch { notice = error.localizedDescription }
@@ -346,7 +335,6 @@ import Network
             }
         }
         #endif
-        page = 0
         return ids
     }
 

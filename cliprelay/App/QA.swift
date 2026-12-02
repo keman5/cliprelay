@@ -193,7 +193,7 @@ enum QA {
                           try lib.deliveryStates(clip.id.uuidString)[peer.id] == .received else { throw RelayFailure.invalid }
                 } else {
                     try await wait {
-                        let rows = try lib.macHistory()
+                        let rows = try lib.history()
                         guard let newest = rows.first, newest.name == "Repeated clipboard text", let date = newest.date,
                               let intervening = rows.first(where: { $0.name == "Newer intervening text" })?.date else { return false }
                         let origin = newest.sourceDevice
@@ -421,7 +421,7 @@ enum QA {
             else { throw RelayFailure.storage }
         }
         let migrated = try Library(dir)
-        let rows = try migrated.macHistory()
+        let rows = try migrated.history()
         guard rows.first(where: { $0.id == capture.id.uuidString })?.sourceDevice == local,
               rows.first(where: { $0.id == legacy.id.uuidString })?.sourceDevice == nil,
               let oldRow = rows.first(where: { $0.id == oldLocal.id.uuidString }),
@@ -444,10 +444,10 @@ enum QA {
             try writer.saveCopies([valid, invalid], source: "QA")
             throw RelayFailure.storage
         } catch RelayFailure.invalid {
-            guard try reader.macHistory().isEmpty else { throw RelayFailure.storage }
+            guard try reader.history().isEmpty else { throw RelayFailure.storage }
         }
         try writer.saveCopies([valid], source: "QA")
-        guard try reader.macHistory().map(\.id) == [valid.id.uuidString] else { throw RelayFailure.storage }
+        guard try reader.history().map(\.id) == [valid.id.uuidString] else { throw RelayFailure.storage }
         print("PASS failed copy batch rolls back and the next transaction commits")
     }
 
@@ -499,7 +499,7 @@ enum QA {
         let clip = Clip.text("Available offline")
         try model.save([clip])
         model.reload()
-        guard model.rows.first?.id == clip.id.uuidString else { throw RelayFailure.invalid }
+        guard model.macHistoryRows.first?.id == clip.id.uuidString else { throw RelayFailure.invalid }
         model.startMacListener()
         for _ in 0..<100 where !model.ready { try await Task.sleep(for: .milliseconds(30)) }
         guard model.ready, model.listenerIssue == nil else { throw RelayFailure.invalid }
