@@ -39,6 +39,7 @@ enum QA {
             try testAppGroup()
             #endif
             try testCloudConfiguration()
+            try testSyncSchedule()
             try testOldLibraryMigration(in: dir.appendingPathComponent("original-library"))
             try testLibraryRollback(in: dir.appendingPathComponent("rollback"))
             try testSourceDevices(in: dir.appendingPathComponent("source-devices"))
@@ -425,6 +426,26 @@ enum QA {
             return
         }
         throw RelayFailure.invalid
+    }
+
+    static func testSyncSchedule() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var desktop = SyncSchedule()
+        guard !desktop.desktopSyncIsDue(at: start, canSync: true, retriesEnabled: false) else {
+            throw RelayFailure.invalid
+        }
+        desktop.deferSync()
+        guard !desktop.desktopSyncIsDue(at: start, canSync: false, retriesEnabled: true),
+              desktop.desktopSyncIsDue(at: start, canSync: true, retriesEnabled: false),
+              !desktop.desktopSyncIsDue(at: start.addingTimeInterval(11), canSync: true, retriesEnabled: true),
+              desktop.desktopSyncIsDue(at: start.addingTimeInterval(12), canSync: true, retriesEnabled: true)
+        else { throw RelayFailure.invalid }
+
+        var phone = SyncSchedule()
+        guard phone.phoneReconnectIsDue(busy: false), !phone.takeDeferredSync(),
+              !phone.phoneReconnectIsDue(busy: true), !phone.phoneReconnectIsDue(busy: true),
+              phone.takeDeferredSync(), !phone.takeDeferredSync() else { throw RelayFailure.invalid }
+        print("PASS desktop retry timing and phone reconnect deferral")
     }
 
     static func testAppearancePreferences() throws {

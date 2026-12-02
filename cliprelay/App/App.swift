@@ -25,13 +25,13 @@ import Network
     }
     @Published var ready = false
     @Published var busy = false
+    private var syncSchedule = SyncSchedule()
     #if os(iOS)
     @Published private(set) var phoneToast: PhoneToast?
     private var phoneToastExpiry: Task<Void, Never>?
     @Published private(set) var phoneRevision = 0
     private var phoneVersion: (Int64, Int64) = (-1, -1)
     private var readingPhoneClipboard = false
-    private var phoneSendRequested = false
     private var phoneWiFi: NWPathMonitor?
     @Published var phoneRoute = ClipRelayPreferences.defaults.string(forKey: "phone.lastRoute")
     #endif
@@ -52,8 +52,6 @@ import Network
     private let clipboardSettings: UserDefaults
     let macCopyConfirmation = PassthroughSubject<String, Never>()
     private var macFeedbackTask: Task<Void, Never>?
-    private var nextAutomaticSync = Date.distantPast
-    private var syncRequested = false
     private var captureTimer: Timer?
     private var changeCount = 0
     #endif
@@ -312,8 +310,7 @@ import Network
     private func retryPhoneSync() {
         guard UIApplication.shared.applicationState == .active, !peers.isEmpty, !ClipRelayPreferences.paused,
               ClipRelayPreferences.phoneReconnectSync.isEnabled() else { return }
-        if busy { phoneSendRequested = true }
-        else { Task { await syncConfigured(quietly: true) } }
+        if syncSchedule.phoneReconnectIsDue(busy: busy) { startQuietSync() }
     }
     #endif
     func operation(_ body:()throws->Void) {do{try body();notice="";reload()}catch{notice=error.localizedDescription}}
@@ -322,7 +319,7 @@ import Network
         #if os(macOS)
         let send = macPauseUntil == nil && ClipRelayPreferences.macAutoSend.isEnabled(in: clipboardSettings)
         let ids = try library.saveCopies(clips, source: "Local", sendToPeers: send, privateToDevice: !send)
-        if send { syncRequested = true }
+        if send { syncSchedule.deferSync() }
         #else
         let send = ClipRelayPreferences.phoneAutoSend.isEnabled() && !ClipRelayPreferences.paused
         let ids = try library.saveCopies(clips, source: "Local", sendToPeers: send, privateToDevice: !send)
@@ -503,7 +500,7 @@ import Network
         }
         if !saved.clips.isEmpty {
             reload()
-            if sendToPeers { syncRequested = true }
+            if sendToPeers { syncSchedule.deferSync() }
         }
         if !saved.failures.isEmpty {
             macClipboardToast.show(saved.report("Saved %lld items"))
@@ -515,10 +512,10 @@ import Network
     }
 
     private func syncIfDue() {
-        guard macPauseUntil == nil, !busy, !peers.isEmpty, syncRequested || (retriesMacSync && nextAutomaticSync <= .now) else { return }
-        syncRequested = false
-        nextAutomaticSync = .now.addingTimeInterval(12)
-        Task { await syncConfigured(quietly: true) }
+        let canSync = macPauseUntil == nil && !busy && !peers.isEmpty
+        if syncSchedule.desktopSyncIsDue(at: .now, canSync: canSync, retriesEnabled: retriesMacSync) {
+            startQuietSync()
+        }
     }
     #endif
     func deliveryStates(for id: String) -> [String: DeliveryState] {
@@ -545,6 +542,10 @@ import Network
         catch { (feedback ?? { self.notice = $0 })(error.localizedDescription) }
     }
 
+    private func startQuietSync() {
+        Task { await syncConfigured(quietly: true) }
+    }
+
     func syncConfigured(_ clip: Clip? = nil, to peer: Peer? = nil, quietly: Bool = false, feedback: ((String) -> Void)? = nil) async {
         #if os(macOS)
         if macPauseUntil != nil {
@@ -566,7 +567,8 @@ import Network
         }
         await sync(cloud, clip: clip, to: peer, quietly: quietly, feedback: feedback)
     }
-    func sync(_ cloud:Cloud?, clip:Clip?=nil, to destination: Peer? = nil, quietly:Bool=false, feedback: ((String) -> Void)? = nil) async {
+    private func sync(_ cloud: Cloud?, clip: Clip?, to destination: Peer?, quietly: Bool,
+                      feedback: ((String) -> Void)? = nil) async {
         let report = feedback ?? { self.notice = $0 }
         #if os(macOS)
         guard macPauseUntil == nil else {
@@ -594,12 +596,12 @@ import Network
         }
         guard !busy else {
             #if os(iOS)
-            if clip != nil { phoneSendRequested = true }
+            if clip != nil { syncSchedule.deferSync() }
             #endif
             if clip != nil && !quietly {
                 report(ClipRelayPreferences.localized("Pending"))
                 #if os(macOS)
-                syncRequested = true
+                syncSchedule.deferSync()
                 #endif
             }
             return
@@ -612,10 +614,7 @@ import Network
             busy = false
             reload()
             #if os(iOS)
-            if phoneSendRequested {
-                phoneSendRequested = false
-                Task { await syncConfigured(quietly: true) }
-            }
+            if syncSchedule.takeDeferredSync() { startQuietSync() }
             #endif
         }
         do {
