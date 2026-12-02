@@ -1141,7 +1141,7 @@ enum MacViewCheck {
               try library.deliveries.sharedSends(peer) == [prior.id.uuidString]
         else { throw RelayFailure.invalid }
 
-        model.recordTransfer("Cloud")
+        model.recordTransfer(.cloud)
         let restarted = Model(clipboardSettings: settings)
         guard restarted.lastTransferRoute == "Cloud", restarted.macNearbyPeers.isEmpty else { throw RelayFailure.invalid }
         restarted.transfer = model.transfer

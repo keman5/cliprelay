@@ -883,7 +883,7 @@ enum QA {
         print("PASS listener failure preserves local history, retry restores listening, and repeated starts preserve the active port")
     }
 
-    static func testForwarding(in dir: URL) async throws {
+    @MainActor static func testForwarding(in dir: URL) async throws {
         func device(_ name: String, forwarding: Bool = false) throws -> Exchange {
             let key = Curve25519.KeyAgreement.PrivateKey().rawRepresentation
             return Exchange(try Library(dir.appendingPathComponent(name)), try Identity(secret: key, name: name),
@@ -957,6 +957,10 @@ enum QA {
               try disabled.library.devices.lanAddress(pairedHub) == "127.0.0.1:48233",
               try hub.library.devices.peers().contains(disabled.me.peer) else { throw RelayFailure.invalid }
         print("QA verified receipt")
+        var receivedEvents: [Exchange.Event] = []
+        var sentEvents: [Exchange.Event] = []
+        hub.onEvent = { receivedEvents.append($0) }
+        disabled.onEvent = { sentEvents.append($0) }
         let intended = Clip.text("Manual synchronization item")
         let waiting = Clip.text("Unrelated automatic backlog")
         try disabled.library.save(waiting, source: "QA", sendToPeers: true)
@@ -971,6 +975,14 @@ enum QA {
         guard sent?.routes == ["LAN"], sent?.failures.isEmpty == true,
               try hub.library.clip(intended.id.uuidString).text == intended.text,
               (try? hub.library.clip(waiting.id.uuidString)) == nil else { throw RelayFailure.invalid }
+        let received = Exchange.Event.received(route: .lan, clipID: intended.id.uuidString)
+        let eventDeadline = ContinuousClock.now + .seconds(2)
+        while receivedEvents.isEmpty || sentEvents.isEmpty {
+            guard ContinuousClock.now < eventDeadline else { throw RelayFailure.unavailable }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard receivedEvents == [received], sentEvents == [.sent(.lan)] else { throw RelayFailure.invalid }
+        disabled.onEvent = nil
         let backlog = try await disabled.synchronize(
             [pairedHub], sending: nil, cloud: nil, lanPull: .none, shouldContinue: { true }
         )
@@ -1011,6 +1023,13 @@ enum QA {
         let denied = await (try? sender.sendRelay(wire, id: id, via: disabled.me.peer, at: .hostPort(host: "127.0.0.1", port: 48235)))
         guard denied == nil, try disabled.library.deliveries.forwards(to: destination.me.peer).isEmpty else { throw RelayFailure.invalid }
         try await sender.sendRelay(wire, id: id, via: hub.me.peer, at: .hostPort(host: "127.0.0.1", port: 48233))
+        let forwardEventDeadline = ContinuousClock.now + .seconds(2)
+        while !receivedEvents.contains(.deliveryChanged) {
+            guard ContinuousClock.now < forwardEventDeadline else { throw RelayFailure.unavailable }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        hub.onEvent = nil
+        print("PASS transfer events report sent, received, and delivery changes on the main actor")
         print("QA accepted forwarding job")
         let persisted = try Library(hub.library.root)
         guard try persisted.deliveries.forwards(to: destination.me.peer).first?.id == id, try persisted.page().isEmpty,

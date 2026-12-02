@@ -37,10 +37,14 @@ final class Exchange {
         let id: UUID
         let wire: Data
     }
-    var didReceive: ((String, String) -> Void)?
-    var didSend: ((String) -> Void)?
+    enum Event: Equatable {
+        case received(route: DeliveryRoute, clipID: String)
+        case sent(DeliveryRoute)
+        case deliveryChanged
+    }
+
+    @MainActor var onEvent: ((Event) -> Void)?
     var listenerChanged: (@MainActor (NWError?) -> Void)?
-    var didUpdateDelivery: (() -> Void)?
     init(_ library: Library, _ me: Identity, mode: Mode = .legacy, forwardingAllowed: @escaping () -> Bool = {
         ClipRelayPreferences.lanForwarding.isEnabled(in: .standard)
     }, directoryAllowed: @escaping () -> Bool = {
@@ -54,6 +58,10 @@ final class Exchange {
         self.directoryAllowed = directoryAllowed
         self.transferAllowed = transferAllowed
     }
+    private func emit(_ event: Event) {
+        DispatchQueue.main.async { [weak self] in self?.onEvent?(event) }
+    }
+
     func start(port: UInt16 = 0) throws {
         try io.sync {
             guard listener == nil else { return }
@@ -400,7 +408,7 @@ final class Exchange {
                 let (body, origin) = try inner.open(me, peers: peers)
                 let clip = try Codec.read(Clip.self, body)
                 guard clip.id == forward.id else { throw RelayFailure.invalid }
-                try saveRelayed(clip, wire: forward.wire, from: origin, route: "LAN Relay")
+                try saveRelayed(clip, wire: forward.wire, from: origin, route: .relay)
             }
             return try Envelope.seal(Data(forward.id.uuidString.utf8), from: me, to: hub, purpose: "relay-delivery-ack")
         }
@@ -411,7 +419,7 @@ final class Exchange {
         let inner = try Codec.read(Envelope.self, forward.wire)
         guard inner.sender == sender.id, inner.recipient != me.peer.id else { throw RelayFailure.unauthorized }
         try library.deliveries.stageForward(forward.id.uuidString, origin: sender.id, peer: inner.recipient, wire: forward.wire)
-        didUpdateDelivery?()
+        emit(.deliveryChanged)
         return try Envelope.seal(Data(forward.id.uuidString.utf8), from: me, to: sender, purpose: "forward-ack")
     }
     func refreshDirectory() async throws {
@@ -443,10 +451,10 @@ final class Exchange {
     private func save(_ data: Data, from peer: Peer) throws -> Clip {
         let clip=try Codec.read(Clip.self,data)
         try library.save(clip,source:peer.name,received:true)
-        didReceive?("LAN", clip.id.uuidString)
+        emit(.received(route: .lan, clipID: clip.id.uuidString))
         return clip
     }
-    private func saveRelayed(_ clip: Clip, wire: Data, from peer: Peer, route: String) throws {
+    private func saveRelayed(_ clip: Clip, wire: Data, from peer: Peer, route: DeliveryRoute) throws {
         var terminalReceipt: (TerminalReceipt, Peer, Data)?
         if clip.relayReceiptRequested == true {
             let receipt = TerminalReceipt(id: UUID(), clip: clip.id, digest: Codec.hash(wire))
@@ -454,7 +462,7 @@ final class Exchange {
             terminalReceipt = (receipt, peer, reply)
         }
         try library.save(clip, source: peer.name, received: true, terminalReceipt: terminalReceipt)
-        didReceive?(route, clip.id.uuidString)
+        emit(.received(route: route, clipID: clip.id.uuidString))
     }
     private func receiveTerminalReceipt(_ envelope: Envelope, peers: [Peer], expectedID: UUID? = nil) throws -> (id: UUID, peer: Peer)? {
         guard envelope.ciphertext.count < 4096,
@@ -465,7 +473,7 @@ final class Exchange {
               receipt.digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
             throw RelayFailure.invalid
         }
-        if try library.deliveries.acceptTerminalReceipt(receipt, from: peer) { didUpdateDelivery?() }
+        if try library.deliveries.acceptTerminalReceipt(receipt, from: peer) { emit(.deliveryChanged) }
         return (receipt.id, peer)
     }
     func sendLAN(_ wire:Data,id:String,to peer:Peer,at address:NWEndpoint?=nil,purpose:String="ack") async throws {
@@ -567,7 +575,7 @@ final class Exchange {
         _ = try await flush(to: peer, cloud: cloud, only: id)
     }
 
-    private enum DeliveryRoute: String {
+    enum DeliveryRoute: String {
         case lan = "LAN"
         case relay = "LAN Relay"
         case cloud = "Cloud"
@@ -604,7 +612,7 @@ final class Exchange {
                                                           acknowledgement: "ack") else { break }
             try library.deliveries.delivered(id, peer: peer, state: route.state)
             routes.append(route.rawValue)
-            didSend?(route.rawValue)
+            emit(.sent(route))
         }
         return routes
     }
@@ -638,20 +646,22 @@ final class Exchange {
             try Task.checkCancellation()
             guard transferAllowed() else { break }
             guard let wire = try library.deliveries.forward(job.id, origin: job.origin, to: peer) else { continue }
+            let route: DeliveryRoute
             do {
                 guard let uuid = UUID(uuidString: job.id) else { throw RelayFailure.invalid }
                 let packet = try Envelope.seal(Codec.pack(Forward(id: uuid, wire: wire)), from: me, to: peer, purpose: "relay-delivery")
                 try await sendLAN(packet, id: job.id, to: peer, at: address, purpose: "relay-delivery-ack")
-                routes.append("LAN")
+                route = .lan
             } catch {
                 try Task.checkCancellation()
                 guard transferAllowed() else { break }
                 guard let cloud else { throw error }
                 try await cloud.put(wire, peer.box, job.id)
-                routes.append("Cloud")
+                route = .cloud
             }
             try library.deliveries.forwarded(job.id, origin: job.origin, to: peer)
-            if let route = routes.last { didSend?(route) }
+            routes.append(route.rawValue)
+            emit(.sent(route))
         }
         return routes
     }
@@ -674,7 +684,7 @@ final class Exchange {
                 guard let (data, peer) = try? envelope.open(me,peers:peers),
                       let clip = try? Codec.read(Clip.self,data), uuid == clip.id,
                       (try? clip.validate()) != nil else { continue }
-                try saveRelayed(clip, wire: wire, from: peer, route: "Cloud")
+                try saveRelayed(clip, wire: wire, from: peer, route: .cloud)
                 try await cloud.remove(me,id);count+=1
             }
             cursor=page.cursor

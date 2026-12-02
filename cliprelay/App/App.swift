@@ -111,26 +111,7 @@ import Network
             let x = Exchange(try Library(Library.directory()), try Identity.load(name: name), transferAllowed: { !ClipRelayPreferences.paused })
             #endif
             transfer = x
-            x.didReceive = { [weak self] route, clipID in
-                Task { @MainActor in
-                    self?.reload()
-                    #if os(macOS)
-                    self?.recordTransfer(route)
-                    if ClipRelayPreferences.macSyncSound.isEnabled() {
-                        NSSound(named: NSSound.Name("Pop"))?.play()
-                    }
-                    #else
-                    self?.recordPhoneRoute(route)
-                    if ClipRelayPreferences.phoneSyncSound.isEnabled() { AudioServicesPlaySystemSound(1057) }
-                    if UIApplication.shared.applicationState == .active, !ClipRelayPreferences.phoneHistoryLock.isEnabled() {
-                        self?.showPhoneToast(ClipRelayPreferences.localized("Received"), clipID: clipID)
-                    }
-                    #endif
-                }
-            }
-            x.didUpdateDelivery = { [weak self] in
-                Task { @MainActor in self?.reload() }
-            }
+            x.onEvent = { [weak self] event in self?.handleTransferEvent(event) }
             reload()
             x.discovery.didDiscover = { [weak self, weak x] services in
                 guard let self else { return }
@@ -149,14 +130,8 @@ import Network
                 #endif
             }
             #if os(iOS)
-            x.didSend = { [weak self] route in Task { @MainActor in self?.recordPhoneRoute(route) } }
             if !peers.isEmpty { startNetworking() }
             #else
-            x.didSend = { [weak self] route in
-                Task { @MainActor in self?.recordTransfer(route) }
-            }
-            #endif
-            #if os(macOS)
             macClipboard.startPolling { [weak self] in
                 self?.pollClipboard()
                 self?.syncIfDue()
@@ -171,6 +146,40 @@ import Network
             #endif
         }
     }
+    private func handleTransferEvent(_ event: Exchange.Event) {
+        switch event {
+        case .received(let route, let clipID):
+            reload()
+            recordTransfer(route)
+            #if os(macOS)
+            if ClipRelayPreferences.macSyncSound.isEnabled() {
+                NSSound(named: NSSound.Name("Pop"))?.play()
+            }
+            #else
+            if ClipRelayPreferences.phoneSyncSound.isEnabled() { AudioServicesPlaySystemSound(1057) }
+            if UIApplication.shared.applicationState == .active, !ClipRelayPreferences.phoneHistoryLock.isEnabled() {
+                showPhoneToast(ClipRelayPreferences.localized("Received"), clipID: clipID)
+            }
+            #endif
+        case .sent(let route):
+            recordTransfer(route)
+        case .deliveryChanged:
+            reload()
+        }
+    }
+
+    func recordTransfer(_ route: Exchange.DeliveryRoute) {
+        let value = route.rawValue
+        #if os(macOS)
+        guard value != lastTransferRoute else { return }
+        lastTransferRoute = value
+        clipboardSettings.set(value, forKey: "mac.lastTransferRoute")
+        #else
+        phoneRoute = value
+        ClipRelayPreferences.defaults.set(value, forKey: "phone.lastRoute")
+        #endif
+    }
+
     func reload() {
         guard let library else { return }
         do {
@@ -204,11 +213,6 @@ import Network
         case .toast(let message, let id): showPhoneToast(message, clipID: id)
         case nil: break
         }
-    }
-
-    private func recordPhoneRoute(_ route: String) {
-        phoneRoute = route
-        ClipRelayPreferences.defaults.set(route, forKey: "phone.lastRoute")
     }
 
     private func monitorPhoneWiFi() {
@@ -363,12 +367,6 @@ import Network
     }
     #endif
     #if os(macOS)
-    func recordTransfer(_ route: String) {
-        guard route != lastTransferRoute else { return }
-        lastTransferRoute = route
-        clipboardSettings.set(route, forKey: "mac.lastTransferRoute")
-    }
-
     func showMacFeedback(_ message: String, at target: String) {
         macFeedbackTask?.cancel()
         macFeedback = message.isEmpty ? nil : MacActionFeedback(target: target, message: message)
