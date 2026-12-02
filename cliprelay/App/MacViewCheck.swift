@@ -698,8 +698,9 @@ enum MacViewCheck {
 
     @MainActor private static func checkMenuWorkspaceRouting(_ model: Model) throws {
         final class WorkspaceWindow: NSWindow {
+            var shown = true
             var presented = false
-            override var isVisible: Bool { true }
+            override var isVisible: Bool { shown }
             override func makeKeyAndOrderFront(_ sender: Any?) { presented = true }
         }
 
@@ -717,6 +718,13 @@ enum MacViewCheck {
         menu.showWorkspace(on: nil)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
         guard window.presented, menu.requestedPage == nil, openedPages == [.privacy], !NSApp.isActive
+        else { throw RelayFailure.invalid }
+
+        window.shown = false
+        window.presented = false
+        menu.showWorkspace(on: .privacy)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        guard window.presented, menu.requestedPage == .privacy, openedPages == [.privacy, .privacy], !NSApp.isActive
         else { throw RelayFailure.invalid }
         print("PASS menu routes Excluded apps to Privacy & Security and reuses an open workspace")
     }

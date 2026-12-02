@@ -271,10 +271,10 @@ struct MenuContent: View {
     }
 
     private var connectionBar: some View {
-        TimelineView(.periodic(from: .now, by: 2)) { context in
-            let nearby = model.macNearbyPeers
-            let pauseUntil = model.macPauseUntil.flatMap { $0 > context.date ? $0 : nil }
-            HStack(spacing: 8) {
+        HStack(spacing: 8) {
+            TimelineView(.periodic(from: .now, by: 2)) { context in
+                let nearby = model.macNearbyPeers
+                let pauseUntil = model.macPauseUntil.flatMap { $0 > context.date ? $0 : nil }
                 VStack(alignment: .leading, spacing: 3) {
                     if model.peers.isEmpty {
                         Button { pairing = true } label: {
@@ -296,22 +296,23 @@ struct MenuContent: View {
                     }
                 }
                 .lineLimit(1)
-                Spacer()
-                Menu {
-                    if pauseUntil == nil {
-                        Button("Pause for 15 minutes") { model.setMacPaused(true) }
-                    } else {
-                        Button("Resume clipboard capture and sync") { model.setMacPaused(false) }
-                    }
-                    Button("Excluded apps", action: openPrivacy)
-                } label: {
-                    Label("Clipboard privacy", systemImage: pauseUntil == nil ? "hand.raised" : "pause.circle.fill")
-                        .labelStyle(.iconOnly)
-                }
-                .fixedSize()
             }
-            .font(.system(size: 12))
+            Spacer()
+            let paused = model.macPauseUntil.map { $0 > Date() } ?? false
+            Menu {
+                if !paused {
+                    Button("Pause for 15 minutes") { model.setMacPaused(true) }
+                } else {
+                    Button("Resume clipboard capture and sync") { model.setMacPaused(false) }
+                }
+                Button("Excluded apps", action: openPrivacy)
+            } label: {
+                Label("Clipboard privacy", systemImage: paused ? "pause.circle.fill" : "hand.raised")
+                    .labelStyle(.iconOnly)
+            }
+            .fixedSize()
         }
+        .font(.system(size: 12))
         .padding(.horizontal, 14)
         .padding(.bottom, 9)
     }
@@ -659,12 +660,16 @@ struct MacMenuPointerExit: NSViewRepresentable {
                 guard let self else { return }
                 self.close()
                 self.requestedPage = page
-                NSApp.activate()
+                NSApp.unhideWithoutActivation()
+                NSApp.activate(ignoringOtherApps: true)
                 if let window = self.workspaceWindow, window.isVisible || window.isMiniaturized {
                     if window.isMiniaturized { window.deminiaturize(nil) }
                     window.makeKeyAndOrderFront(nil)
                 } else {
                     self.openMain()
+                    if let window = self.workspaceWindow, !window.isVisible {
+                        window.makeKeyAndOrderFront(nil)
+                    }
                 }
             }
         }
@@ -732,7 +737,10 @@ struct MacMenuPointerExit: NSViewRepresentable {
             return event
         }
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in
-            MainActor.assumeIsolated { self?.closeIfOutside(NSEvent.mouseLocation) }
+            MainActor.assumeIsolated {
+                guard RunLoop.current.currentMode != .eventTracking else { return }
+                self?.closeIfOutside(NSEvent.mouseLocation)
+            }
         }
     }
 
