@@ -606,15 +606,6 @@ final class Exchange {
         let packet = try Envelope.seal(Codec.pack(Forward(id: uuid, wire: wire)), from: me, to: hub, purpose: "forward")
         try await sendLAN(packet, id: id, to: hub, at: address, purpose: "forward-ack")
     }
-    func queue(_ clip:Clip) throws {
-        try library.save(clip,source:"Local")
-        let clip = try library.clip(clip.id.uuidString)
-        for peer in try library.devices.peers() {
-            if try library.deliveries.pending(clip.id.uuidString,peer:peer) == nil {
-                try library.deliveries.enqueue(clip.id.uuidString, to: peer, wire: clip.sealForDelivery(from: me, to: peer))
-            }
-        }
-    }
     func queue(_ clip: Clip, to peers: [Peer]) throws {
         try library.save(clip, source: "Local", targeted: (me, peers))
     }
