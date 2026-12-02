@@ -51,7 +51,13 @@ mkdir -p "$lock_dir"
 exec 9<>"$lock_dir/native-build.lock"
 /usr/bin/lockf 9
 
-command -v go >/dev/null && go clean -cache
+build_root="${CLIPRELAY_BUILD_ROOT:-$lock_dir}"
+mkdir -p "$build_root"
+build_root=$(cd "$build_root" && pwd -P)
+if command -v go >/dev/null; then
+  export GOCACHE="${GOCACHE:-$build_root/go-build}"
+  go clean -cache
+fi
 if [[ "${1:-}" == --keyboard-setup-qa ]]; then
   qa_dir=$(mktemp -d)
   trap 'rm -rf "$qa_dir"' EXIT
@@ -65,7 +71,6 @@ fi
 xcodegen generate
 if [[ "${1:-}" == --prepare ]]; then exit 0; fi
 
-build_root="${CLIPRELAY_BUILD_ROOT:-$HOME/Library/Caches/ClipRelayBuild}"
 build_number=$(date -u +%y%m%d%H%M%S)
 
 if [[ "$mode" == --app-store ]]; then
@@ -123,8 +128,6 @@ if [[ "$mode" == --simulator || "$mode" == --history-ui-qa || "$mode" == --safar
   fi
   if ! xcrun simctl list devices booted | grep -F "$sim" >/dev/null; then xcrun simctl boot "$sim"; fi
 fi
-mkdir -p "$build_root"
-
 build_target() {
   local platform=$1 scheme=$2 destination=$3
   shift 3
