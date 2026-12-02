@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 const base = process.argv[2] || 'http://localhost:8787';
+const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(base).hostname);
 const suffix = randomBytes(5).toString('hex');
 const names = [`verify.a.${suffix}@example.com`, `verify_b_${suffix}`];
 const password = randomBytes(9).toString('hex');
@@ -30,7 +31,7 @@ assert.equal(b.data.account.items.length, 0);
 assert.equal((await call('/workspace', 'PUT', { ...state, username: names[0] }, b.cookie)).status, 200);
 assert.deepEqual((await call('/session', 'GET', undefined, cookieA)).data.account.items, [item]);
 assert.equal((await call('/workspace', 'PUT', { ...state, revision: 1, items: [{ ...item, content: 'x'.repeat(5001) }] }, cookieA)).status, 400);
-if (base.includes('localhost') || base.includes('127.0.0.1')) {
+if (isLocal) {
   const bulk = Array.from({ length: 1000 }, (_, i) => ({ ...item, id: `bulk_${i}`, content: '测'.repeat(5000) }));
   assert.equal((await call('/workspace', 'PUT', { ...state, revision: 1, items: bulk }, cookieA)).status, 200);
   assert.equal((await call('/session', 'GET', undefined, cookieA)).data.account.items.length, 1000);
@@ -82,5 +83,5 @@ assert.deepEqual((await call('/session', 'GET', undefined, b.cookie)).data.accou
 assert.equal((await call('/login', 'POST', { username: names[1], password, remember: false })).status, 429);
 await call('/logout', 'POST', undefined, login.cookie);
 await call('/logout', 'POST', undefined, b.cookie);
-console.log('PASS: registration, duplicate prevention, hashing boundary, session, persistence, isolation, conflict, validation, logout, login, temporary lockout' + (base.includes('localhost') ? ', 1000 × 5000 Unicode characters and concurrent snapshots' : ''));
+console.log('PASS: registration, duplicate prevention, hashing boundary, session, persistence, isolation, conflict, validation, logout, login, temporary lockout' + (isLocal ? ', 1000 × 5000 Unicode characters and concurrent snapshots' : ''));
 console.log('Test users (cleanup via D1): ' + names.join(', '));

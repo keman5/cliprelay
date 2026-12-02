@@ -14,5 +14,5 @@ jobs:
           node-version: '26'
           cache: npm
       - run: npm ci
-      - run: npm run lint
-      - run: npm test
+      - run: bash build.sh
+      - run: node scripts/verify-web.mjs --api-only

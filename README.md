@@ -21,6 +21,6 @@ Cloudflare 账号需拥有 macseek.cc DNS 权限。`npx wrangler login` 后创�
 
 ## 验证
 
-`npm test` 运行单元测试；`node scripts/verify-api.mjs [URL]` 验证注册、登录、账号隔离、冲突和锁定，本地额外验证 1000 条 × 5000 中文字符容量。
+`npm test` 运行单元测试。执行 `bash build.sh` 后，运行 `node scripts/verify-web.mjs` 自动创建临时 D1，启动本地 Worker 并运行 API 和 Edge 无头浏览器回归。回归完成后删除测试数据库。默认复用本机 Codex runtime 的 Playwright，也可用 `PLAYWRIGHT_MODULE` 指定已安装的模块。
 
-`node scripts/verify-browser.mjs [URL]` 使用本机 Edge 无头模式验收，默认复用本机 Codex runtime 的 Playwright，可用 `PLAYWRIGHT_MODULE` 指定其他已安装的模块路径。集成验证会创建输出名称的测试账号，验证后需通过 D1 清理。
+`node scripts/verify-web.mjs --api-only` 只运行 API 回归，覆盖账号隔离、并发写入、临时锁定和 1000 条 × 5000 中文字符容量。对已有环境单独运行 `node scripts/verify-api.mjs [URL]` 或 `node scripts/verify-browser.mjs [URL]` 时，需通过 D1 清理脚本输出的测试账号。
