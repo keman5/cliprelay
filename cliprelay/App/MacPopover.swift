@@ -3,26 +3,6 @@ import AppKit
 import Carbon
 import SwiftUI
 
-enum MacMenuShortcut {
-    static let defaultKeyCode = kVK_ANSI_V
-    static let defaultModifiers = cmdKey | shiftKey
-    static let doublePress = -1
-
-    static func systemReserves(key: Int, modifiers: Int) -> Bool {
-        if key == kVK_Tab && (modifiers == cmdKey || modifiers == cmdKey | shiftKey) { return true }
-        if key == kVK_Escape && modifiers == cmdKey | optionKey { return true }
-        let flags = modifiers == doublePress ? 0 : modifiers
-        var hotkeys: Unmanaged<CFArray>?
-        guard CopySymbolicHotKeys(&hotkeys) == noErr,
-              let entries = hotkeys?.takeRetainedValue() as? [[String: Any]] else { return false }
-        return entries.contains {
-            ($0[kHISymbolicHotKeyEnabled as String] as? NSNumber)?.boolValue == true
-                && ($0[kHISymbolicHotKeyCode as String] as? NSNumber)?.intValue == key
-                && ($0[kHISymbolicHotKeyModifiers as String] as? NSNumber)?.intValue == flags
-        }
-    }
-}
-
 struct MenuContent: View {
     static let size = CGSize(width: 374, height: 568)
 
@@ -519,7 +499,7 @@ struct MacMenuPointerExit: NSViewRepresentable {
     private var copyToast: MacCopyToastPanel?
     private var copyToastTask: Task<Void, Never>?
     private var hotKey: EventHotKeyRef?
-    private var registeredShortcut: (key: Int, modifiers: Int)?
+    private var registeredShortcut: MacMenuShortcut?
     private var hotKeyID: UInt32 = 0
     private static let hotKeySignature: OSType = 0x436C6950
     private let doublePressMonitor = MacDoublePressMonitor()
@@ -563,23 +543,23 @@ struct MacMenuPointerExit: NSViewRepresentable {
         }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
 
-    func preferences(menuBarVisible: Bool, dockVisible: Bool, key: Int, modifiers: Int) {
-        _ = registerShortcut(key: key, modifiers: modifiers)
+    func preferences(menuBarVisible: Bool, dockVisible: Bool, shortcut: MacMenuShortcut) {
+        _ = registerShortcut(shortcut)
         status?.isVisible = menuBarVisible || (!dockVisible && (registeredShortcut == nil || model?.doublePressNeedsPermission == true))
         let policy: NSApplication.ActivationPolicy = dockVisible ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 
-    func registerShortcut(key: Int, modifiers: Int) -> Bool {
-        if registeredShortcut?.key == key, registeredShortcut?.modifiers == modifiers {
+    func registerShortcut(_ shortcut: MacMenuShortcut) -> Bool {
+        if registeredShortcut == shortcut {
             refreshDoublePressMonitoring()
             return true
         }
-        guard let keyCode = UInt32(exactly: key), !MacMenuShortcut.systemReserves(key: key, modifiers: modifiers)
+        guard let keyCode = UInt32(exactly: shortcut.key), !shortcut.isReservedBySystem
         else { return shortcutConflict() }
         let identifier = EventHotKeyID(signature: Self.hotKeySignature, id: hotKeyID == 1 ? 2 : 1)
         var replacement: EventHotKeyRef?
-        if modifiers == MacMenuShortcut.doublePress {
+        if shortcut.isDoublePress {
             let result = RegisterEventHotKey(keyCode, 0, identifier, GetApplicationEventTarget(),
                                              UInt32(kEventHotKeyExclusive), &replacement)
             if result == eventHotKeyExistsErr { return shortcutConflict() }
@@ -587,7 +567,7 @@ struct MacMenuPointerExit: NSViewRepresentable {
             replacement = nil
         } else {
             installShortcutHandler()
-            guard handler != nil, let flags = UInt32(exactly: modifiers) else { return shortcutConflict() }
+            guard handler != nil, let flags = UInt32(exactly: shortcut.modifiers) else { return shortcutConflict() }
             let result = RegisterEventHotKey(keyCode, flags, identifier, GetApplicationEventTarget(),
                                              UInt32(kEventHotKeyExclusive), &replacement)
             guard result == noErr, replacement != nil else { return shortcutConflict() }
@@ -595,17 +575,16 @@ struct MacMenuPointerExit: NSViewRepresentable {
         if let hotKey { UnregisterEventHotKey(hotKey) }
         hotKey = replacement
         hotKeyID = replacement == nil ? 0 : identifier.id
-        registeredShortcut = (key, modifiers)
+        registeredShortcut = shortcut
         model?.shortcutAvailable = true
-        if modifiers == MacMenuShortcut.doublePress {
+        if shortcut.isDoublePress {
             doublePressMonitor.onTrigger = { [weak self] in
                 guard let self, self.onRecordingShortcut == nil else { return }
                 // While the menu is open, Option belongs to its preview shortcut.
-                if self.panel != nil && (key == kVK_Option || key == kVK_RightOption) { return }
+                if self.panel != nil && (shortcut.key == kVK_Option || shortcut.key == kVK_RightOption) { return }
                 Task { @MainActor in
                     guard self.onRecordingShortcut == nil,
-                          self.registeredShortcut?.key == key,
-                          self.registeredShortcut?.modifiers == MacMenuShortcut.doublePress else { return }
+                          self.registeredShortcut == shortcut else { return }
                     self.toggle(fromShortcut: true)
                 }
             }
@@ -618,7 +597,7 @@ struct MacMenuPointerExit: NSViewRepresentable {
     }
 
     func refreshDoublePressMonitoring() {
-        guard let shortcut = registeredShortcut, shortcut.modifiers == MacMenuShortcut.doublePress else { return }
+        guard let shortcut = registeredShortcut, shortcut.isDoublePress else { return }
         let needsPermission = !doublePressMonitor.start(key: shortcut.key)
         if model?.doublePressNeedsPermission != needsPermission { model?.doublePressNeedsPermission = needsPermission }
     }
@@ -938,8 +917,8 @@ struct MacWorkspaceWindow: View {
     @Environment(\.openWindow) private var openWindow
     @AppStorage("mac.showMenuBarIcon") private var showMenuBarIcon = true
     @AppStorage("mac.showDockIcon") private var showDockIcon = true
-    @AppStorage("mac.shortcutKeyCode") private var shortcutKey = MacMenuShortcut.defaultKeyCode
-    @AppStorage("mac.shortcutModifiers") private var shortcutModifiers = MacMenuShortcut.defaultModifiers
+    @AppStorage(MacMenuShortcut.keyCodeKey) private var shortcutKey = MacMenuShortcut.standard.key
+    @AppStorage(MacMenuShortcut.modifiersKey) private var shortcutModifiers = MacMenuShortcut.standard.modifiers
 
     var body: some View {
         MacWorkspace(model: model, requestedPage: $menu.requestedPage)
@@ -960,7 +939,7 @@ struct MacWorkspaceWindow: View {
 
     private func applyPreferences() {
         menu.preferences(menuBarVisible: showMenuBarIcon, dockVisible: showDockIcon,
-                         key: shortcutKey, modifiers: shortcutModifiers)
+                         shortcut: MacMenuShortcut(key: shortcutKey, modifiers: shortcutModifiers))
     }
 }
 

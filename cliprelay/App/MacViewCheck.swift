@@ -49,11 +49,11 @@ enum MacViewCheck {
         guard RegisterEventHotKey(UInt32(kVK_F18), UInt32(flags), id, GetApplicationEventTarget(),
                                   UInt32(kEventHotKeyExclusive), &occupied) == noErr, let occupied else { throw RelayFailure.invalid }
         defer { UnregisterEventHotKey(occupied) }
-        guard shortcuts.registerShortcut(key: kVK_F19, modifiers: flags),
-              !shortcuts.registerShortcut(key: kVK_F18, modifiers: flags),
-              !shortcuts.registerShortcut(key: kVK_Tab, modifiers: cmdKey),
-              shortcuts.registerShortcut(key: kVK_F20, modifiers: flags),
-              shortcuts.registerShortcut(key: kVK_F19, modifiers: flags)
+        guard shortcuts.registerShortcut(.init(key: kVK_F19, modifiers: flags)),
+              !shortcuts.registerShortcut(.init(key: kVK_F18, modifiers: flags)),
+              !shortcuts.registerShortcut(.init(key: kVK_Tab, modifiers: cmdKey)),
+              shortcuts.registerShortcut(.init(key: kVK_F20, modifiers: flags)),
+              shortcuts.registerShortcut(.init(key: kVK_F19, modifiers: flags))
         else { throw RelayFailure.invalid }
         print("PASS conflicting shortcut rejected and an available shortcut replaces the previous one")
         try checkDockVisibility(application, shortcuts: shortcuts, modifiers: flags)
@@ -557,10 +557,10 @@ enum MacViewCheck {
         let recorder = MacShortcutRecorder.CaptureView()
         window.contentView = NSView(frame: NSRect(origin: .zero, size: size))
         window.contentView?.addSubview(recorder)
-        var recorded: (Int, Int)?
+        var recorded: MacMenuShortcut?
         recorder.cancel = { [weak recorder] in recorder?.setRecording(false) }
-        recorder.record = { [weak recorder] key, flags in
-            recorded = (key, flags)
+        recorder.record = { [weak recorder] shortcut in
+            recorded = shortcut
             recorder?.setRecording(false)
         }
 
@@ -581,7 +581,7 @@ enum MacViewCheck {
         try press("r", key: kVK_ANSI_R)
         guard recorded == nil else { throw RelayFailure.invalid }
         try press("r", key: kVK_ANSI_R, modifiers: [.command, .shift])
-        guard recorded?.0 == kVK_ANSI_R, recorded?.1 == cmdKey | shiftKey,
+        guard recorded == .init(key: kVK_ANSI_R, modifiers: cmdKey | shiftKey),
               window.firstResponder !== recorder else {
             print("FAIL shortcut recorder should capture a command key equivalent")
             throw RelayFailure.invalid
@@ -603,7 +603,7 @@ enum MacViewCheck {
                     try press("", key: key, type: .keyUp)
                 }
             }
-            guard recorded?.0 == key, recorded?.1 == MacMenuShortcut.doublePress else {
+            guard recorded?.key == key, recorded?.isDoublePress == true else {
                 print("FAIL shortcut recorder did not capture double press for \(key)")
                 throw RelayFailure.invalid
             }
@@ -727,9 +727,9 @@ enum MacViewCheck {
     @MainActor private static func checkDockVisibility(_ application: NSApplication, shortcuts: MacMenuController,
                                                        modifiers: Int) throws {
         defer { application.setActivationPolicy(.prohibited) }
-        shortcuts.preferences(menuBarVisible: true, dockVisible: false, key: kVK_F19, modifiers: modifiers)
+        shortcuts.preferences(menuBarVisible: true, dockVisible: false, shortcut: .init(key: kVK_F19, modifiers: modifiers))
         guard application.activationPolicy() == .accessory, !application.isActive else { throw RelayFailure.invalid }
-        shortcuts.preferences(menuBarVisible: true, dockVisible: true, key: kVK_F19, modifiers: modifiers)
+        shortcuts.preferences(menuBarVisible: true, dockVisible: true, shortcut: .init(key: kVK_F19, modifiers: modifiers))
         guard application.activationPolicy() == .regular, !application.isActive else { throw RelayFailure.invalid }
         print("PASS Dock visibility switches without activating the app")
     }
