@@ -8,7 +8,14 @@ import SwiftUI
             let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("cliprelay-network-" + UUID().uuidString)
             Task {
                 var status: Int32 = 0
-                do { try await QA.testForwarding(in: scratch); print("PASS LAN pairing, relay and directory") }
+                do {
+                    if ProcessInfo.processInfo.arguments.contains("--hub-history") {
+                        try await QA.testHubHistoryRefresh(in: scratch)
+                    } else {
+                        try await QA.testForwarding(in: scratch)
+                        print("PASS LAN pairing, relay and directory")
+                    }
+                }
                 catch { print("FAIL LAN check · \(error)"); status = 1 }
                 try? FileManager.default.removeItem(at: scratch)
                 exit(status)

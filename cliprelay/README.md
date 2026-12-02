@@ -55,6 +55,12 @@ cliprelay/build.sh --history-ui-qa
 
 复验包括双向文本、断开直连后的真实 R2 双向 10 MB 收发、凭据隔离、重复提交、错误口令、损坏数据、跨平台恢复、分页刷新和三个独立身份的一跳接力。Mac 视图用隐藏宿主检查，iOS 系统键盘需在模拟器内另外验收。
 
+运行 `scripts/build.sh --mac-view-qa` 后，可用构建目录中的 Mac 可执行文件运行独立的历史同步测试。
+
+```sh
+"${CLIPRELAY_BUILD_ROOT:-$HOME/Library/Caches/ClipRelayBuild}/mac/Build/Products/Debug/ClipRelay.app/Contents/MacOS/ClipRelay" --network-qa --hub-history
+```
+
 重新部署测试中继使用 `cliprelay/cloud/deploy.sh`，它复用本机凭据。完整设计和后续范围见 [项目设计](../docs/clipnote-device-clipboard-design.md)。
 
 ## App Store 本地打包

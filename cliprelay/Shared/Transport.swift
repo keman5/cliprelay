@@ -569,11 +569,11 @@ final class Exchange {
         return 30
     }
 
-    func pullHistory(from hub: Peer) async throws {
+    func pullHistory(from hub: Peer, at address: NWEndpoint? = nil) async throws {
         guard try library.devices.directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
         // The first refresh can run before Bonjour publishes its initial results.
-        if endpoint(for: hub) == nil { try await Task.sleep(for: .seconds(1)) }
-        guard let endpoint = endpoint(for: hub) else { throw RelayFailure.unavailable }
+        if address == nil, endpoint(for: hub) == nil { try await Task.sleep(for: .seconds(1)) }
+        guard let endpoint = address ?? endpoint(for: hub) else { throw RelayFailure.unavailable }
 
         let history = try await requestHistory([HubHistoryEntry].self, from: hub, at: endpoint)
         let ids = Set(history.map(\.id))

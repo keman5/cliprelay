@@ -121,58 +121,28 @@ enum QA {
             try write("discovery",bonjour ? "Bonjour" : "simulator loopback")
             if localOnly {
                 stage = "Mac hub history"
-                let newest = "History before the client opened"
-                let privateClip = Clip.text("Burn after copy")
-                let fixtures = lanFixtures(origin: "Mac")
-                let file = Data("Copied file contents".utf8)
-                let image = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgiPr/HwAEEAJZs1E1mQAAAABJRU5ErkJggg==")!
+                let fixture = HubHistoryFixture()
                 if sender {
                     #if os(macOS)
-                    try await recordClipboardFixtures(file: file, image: image, from: ex, in: dir)
-                    let captures = try lib.page()
-                    guard let copied = captures.first(where: { $0.name == "Copied.txt" }),
-                          let screenshot = captures.first(where: { $0.name == "public.png" }),
-                          try lib.clip(copied.id).bytes == file, try lib.clip(screenshot.id).bytes == image
-                    else { throw RelayFailure.invalid }
-                    #endif
-                    let pinned = Clip.text(newest)
-                    try lib.save(pinned, source: "QA")
-                    try lib.pin(pinned.id.uuidString)
-                    try lib.save(privateClip, source: "QA")
-                    try lib.setBurn(privateClip.id.uuidString, true)
-                    for clip in fixtures { try lib.save(clip, source: "QA") }
-                    for index in 0..<32 { try lib.save(.text("Old history \(index)"), source: "QA") }
-                    guard try lib.usage().jobs == 0 else { throw RelayFailure.invalid }
-                    try write("hub-history", pinned.id.uuidString)
+                    let pinnedID = try await fixture.populate(ex, in: dir)
+                    try write("hub-history", pinnedID)
                     try await wait { FileManager.default.fileExists(atPath: dir.appendingPathComponent("verified-first").path) }
-                    try lib.delete(pinned.id.uuidString)
-                    try lib.save(.text("New history"), source: "QA")
+                    try fixture.replacePinned(in: lib, id: pinnedID)
                     try write("hub-updated", "ready")
                     try await wait { FileManager.default.fileExists(atPath: dir.appendingPathComponent("verified-update").path) }
-                    guard try lib.usage().jobs == 0, try lib.recordCount(kind: "") == 39 else { throw RelayFailure.invalid }
+                    try fixture.verifyHub(lib)
+                    #endif
                 } else {
-                    let local = Clip.text("Local phone history")
-                    try lib.save(local, source: "QA")
+                    let localID = try fixture.saveLocalHistory(in: lib)
                     try await wait { FileManager.default.fileExists(atPath: dir.appendingPathComponent("hub-history").path) }
                     let pinnedID = try String(contentsOf: dir.appendingPathComponent("hub-history"), encoding: .utf8)
                     try await ex.pullHistory(from: peer)
-                    let rows = try lib.page(pinnedFirst: true) + lib.page(offset: 30, pinnedFirst: true)
-                    guard rows.count == 37, rows.first?.id == pinnedID, rows.first?.fromHub == true,
-                          let origin = rows.first?.sourceDevice,
-                          [.macBook, .macMini, .mac].contains(origin),
-                          !rows.contains(where: { $0.name == privateClip.name }),
-                          !rows.contains(where: { $0.name == "Copied.txt" || $0.name == "public.png" }),
-                          let screenshot = rows.first(where: { $0.name == "Mac.png" }),
-                          try lib.clip(screenshot.id).bytes == fixtures[1].bytes,
-                          let binary = rows.first(where: { $0.name == "Mac.bin" }),
-                          try lib.clip(binary.id).bytes == fixtures.last?.bytes else { throw RelayFailure.invalid }
+                    try fixture.verifyInitial(in: lib, pinnedID: pinnedID)
                     try write("verified-first", "ready")
                     try await wait { FileManager.default.fileExists(atPath: dir.appendingPathComponent("hub-updated").path) }
                     try await ex.pullHistory(from: peer)
                     try await ex.pullHistory(from: peer)
-                    guard try lib.recordCount(kind: "") == 37, try lib.page(pinnedFirst: true).first?.name == "New history",
-                          (try? lib.clip(pinnedID)) == nil, try lib.clip(local.id.uuidString).text == local.text,
-                          try lib.usage().jobs == 0 else { throw RelayFailure.invalid }
+                    try fixture.verifyUpdated(in: lib, pinnedID: pinnedID, localID: localID)
                     try write("verified-update", "ready")
                 }
                 try testIntegrity(from: me, to: peer)
@@ -358,6 +328,103 @@ enum QA {
             Clip(name: "\(origin).bin", type: "public.data", bytes: Data(repeating: origin == "Mac" ? 65 : 66, count: Clip.limit)),
         ]
     }
+    private struct HubHistoryFixture {
+        private let newest = "History before the client opened"
+        private let local = Clip.text("Local phone history")
+        private let burn = Clip.text("Burn after copy")
+        private let attachments = lanFixtures(origin: "Mac")
+
+        #if os(macOS)
+        func populate(_ hub: Exchange, in dir: URL) async throws -> String {
+            let file = Data("Copied file contents".utf8)
+            let image = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgiPr/HwAEEAJZs1E1mQAAAABJRU5ErkJggg==")!
+            try await recordClipboardFixtures(file: file, image: image, from: hub, in: dir)
+            let library = hub.library
+            let captures = try library.page()
+            guard let copied = captures.first(where: { $0.name == "Copied.txt" }),
+                  let screenshot = captures.first(where: { $0.name == "public.png" }),
+                  try library.clip(copied.id).bytes == file, try library.clip(screenshot.id).bytes == image
+            else { throw RelayFailure.invalid }
+            let pinned = Clip.text(newest)
+            try library.save(pinned, source: "QA")
+            try library.pin(pinned.id.uuidString)
+            try library.save(burn, source: "QA")
+            try library.setBurn(burn.id.uuidString, true)
+            for clip in attachments { try library.save(clip, source: "QA") }
+            for index in 0..<32 { try library.save(.text("Old history \(index)"), source: "QA") }
+            guard try library.usage().jobs == 0 else { throw RelayFailure.invalid }
+            return pinned.id.uuidString
+        }
+
+        func replacePinned(in library: Library, id: String) throws {
+            try library.delete(id)
+            try library.save(.text("New history"), source: "QA")
+        }
+
+        func verifyHub(_ library: Library) throws {
+            guard try library.usage().jobs == 0, try library.recordCount(kind: "") == 39 else {
+                throw RelayFailure.invalid
+            }
+        }
+        #endif
+
+        func saveLocalHistory(in library: Library) throws -> String {
+            try library.save(local, source: "QA")
+            return local.id.uuidString
+        }
+
+        func verifyInitial(in library: Library, pinnedID: String) throws {
+            let rows = try library.page(pinnedFirst: true) + library.page(offset: 30, pinnedFirst: true)
+            guard rows.count == 37, rows.first?.id == pinnedID, rows.first?.fromHub == true,
+                  let origin = rows.first?.sourceDevice, [.macBook, .macMini, .mac].contains(origin),
+                  !rows.contains(where: { $0.name == burn.name }),
+                  !rows.contains(where: { $0.name == "Copied.txt" || $0.name == "public.png" }),
+                  let screenshot = rows.first(where: { $0.name == "Mac.png" }),
+                  try library.clip(screenshot.id).bytes == attachments[1].bytes,
+                  let binary = rows.first(where: { $0.name == "Mac.bin" }),
+                  try library.clip(binary.id).bytes == attachments.last?.bytes else { throw RelayFailure.invalid }
+        }
+
+        func verifyUpdated(in library: Library, pinnedID: String, localID: String) throws {
+            guard try library.recordCount(kind: "") == 37, try library.page(pinnedFirst: true).first?.name == "New history",
+                  (try? library.clip(pinnedID)) == nil, try library.clip(localID).text == local.text,
+                  try library.usage().jobs == 0 else { throw RelayFailure.invalid }
+        }
+    }
+
+    #if os(macOS)
+    static func testHubHistoryRefresh(in dir: URL) async throws {
+        let hub = Exchange(try Library(dir.appendingPathComponent("hub")),
+                           try Identity(secret: Curve25519.KeyAgreement.PrivateKey().rawRepresentation, name: "History hub"),
+                           mode: .hub)
+        let client = Exchange(try Library(dir.appendingPathComponent("client")),
+                              try Identity(secret: Curve25519.KeyAgreement.PrivateKey().rawRepresentation, name: "History client"),
+                              mode: .client)
+        try hub.library.devices.pair(client.me.peer)
+        try client.library.devices.pair(hub.me.peer)
+        try hub.start(port: 48241)
+        for _ in 0..<100 where hub.listeningPort == nil { try await Task.sleep(for: .milliseconds(10)) }
+        guard let number = hub.listeningPort, let port = NWEndpoint.Port(rawValue: number) else {
+            throw RelayFailure.unavailable
+        }
+        let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: port)
+
+        let fixture = HubHistoryFixture()
+        let pinnedID = try await fixture.populate(hub, in: dir)
+        let localID = try fixture.saveLocalHistory(in: client.library)
+        print("QA refreshing hub history from the local listener on port \(number)")
+        try await client.pullHistory(from: hub.me.peer, at: endpoint)
+        try fixture.verifyInitial(in: client.library, pinnedID: pinnedID)
+        print("QA refreshing hub history after the hub replaces its pinned item")
+        try fixture.replacePinned(in: hub.library, id: pinnedID)
+        try await client.pullHistory(from: hub.me.peer, at: endpoint)
+        try await client.pullHistory(from: hub.me.peer, at: endpoint)
+        try fixture.verifyUpdated(in: client.library, pinnedID: pinnedID, localID: localID)
+        try fixture.verifyHub(hub.library)
+        print("PASS hub history full refresh, private clips, attachments, transmitted source, and repeat refresh")
+    }
+    #endif
+
     private static func testPages(in dir: URL) throws {
         let library = try Library(dir)
         let pinned = Clip.text("keep")
