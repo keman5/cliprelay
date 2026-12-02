@@ -712,13 +712,28 @@ enum MacViewCheck {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
         guard openedPages == [.privacy] else { throw RelayFailure.invalid }
 
+        let statusMenu = menu.makeStatusMenu()
+        let expectedItems: [(String, MacWorkspace.Page?)] = [
+            ("Open ClipRelay", nil), ("Settings", .general),
+            ("Devices & Pairing", .devices), ("Privacy & Security", .privacy)
+        ]
+        guard statusMenu.items.count == expectedItems.count + 2,
+              statusMenu.items[expectedItems.count].isSeparatorItem,
+              statusMenu.items.last?.title == ClipRelayPreferences.localized("Quit")
+        else { throw RelayFailure.invalid }
+
         let window = WorkspaceWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         menu.workspaceWindow = window
-        menu.showWorkspace(on: nil)
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
-        guard window.presented, menu.requestedPage == nil, openedPages == [.privacy], !NSApp.isActive
-        else { throw RelayFailure.invalid }
+        for (item, expected) in zip(statusMenu.items, expectedItems) {
+            window.presented = false
+            guard item.title == ClipRelayPreferences.localized(expected.0),
+                  let action = item.action, NSApp.sendAction(action, to: item.target, from: item)
+            else { throw RelayFailure.invalid }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            guard window.presented, menu.requestedPage == expected.1, openedPages == [.privacy], !NSApp.isActive
+            else { throw RelayFailure.invalid }
+        }
 
         window.shown = false
         window.presented = false
@@ -726,7 +741,7 @@ enum MacViewCheck {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
         guard window.presented, menu.requestedPage == .privacy, openedPages == [.privacy, .privacy], !NSApp.isActive
         else { throw RelayFailure.invalid }
-        print("PASS menu routes Excluded apps to Privacy & Security and reuses an open workspace")
+        print("PASS status menu routes Settings, Devices & Pairing, and Privacy & Security to the workspace")
     }
 
     private static func checkLongHistorySearch(in root: URL) throws {

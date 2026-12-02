@@ -20,7 +20,6 @@ struct Home: View {
     @ObservedObject var model: Model
     @Environment(\.scenePhase) private var phase
     @AppStorage("phone.historyLock", store: ClipRelayPreferences.defaults) private var locked = false
-    @AppStorage("phone.retry", store: ClipRelayPreferences.defaults) private var retry = true
     @State private var unlocked = false
     @State private var authenticating = false
     @State private var lockGeneration = 0
@@ -85,22 +84,21 @@ struct Home: View {
         .onChange(of: model.notice) { _, message in
             if !message.isEmpty { AccessibilityNotification.Announcement(message).post() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification, object: UIPasteboard.general)) { _ in
+            guard phase == .active, !locked || unlocked else { return }
+            Task { await model.capturePhoneClipboard() }
+        }
         // The system paste permission alert may make this scene temporarily inactive.
         .task(id: phase != .background && (!locked || unlocked)) {
             guard phase != .background, !locked || unlocked else { return }
             while !Task.isCancelled {
                 await model.capturePhoneClipboard()
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
             }
         }
-        .task(id: phase) {
+        .onChange(of: phase, initial: true) {
             guard phase == .active else { return }
-            model.refreshPhoneDiscovery()
-            while !Task.isCancelled {
-                model.reload()
-                if retry && !model.peers.isEmpty && !ClipRelayPreferences.paused { await model.syncConfigured(quietly: true) }
-                do { try await Task.sleep(for: .seconds(12)) } catch { return }
-            }
+            model.phoneDidBecomeActive()
         }
     }
 

@@ -90,7 +90,7 @@ final class Keyboard: UIInputViewController {
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.captureClipboard()
-                do { try await Task.sleep(for: .seconds(1)) } catch { break }
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { break }
             }
         }
     }

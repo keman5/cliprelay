@@ -207,8 +207,35 @@ enum QA {
                         throw RelayFailure.invalid
                     }
                 }
+                stage = "new iPhone copy bypasses the sync in progress"
+                let freshText = "New iPhone copy during an existing sync"
+                #if os(iOS)
+                let phone = await MainActor.run {
+                    let model = Model()
+                    model.transfer = ex
+                    model.ready = true
+                    model.busy = true
+                    model.reload()
+                    return model
+                }
+                try await MainActor.run {
+                    let defaults = ClipRelayPreferences.defaults
+                    let name = UserDefaults.argumentDomain
+                    let original = defaults.volatileDomain(forName: name)
+                    defaults.setVolatileDomain(original.merging(["phone.autoSend": true, "relay.enabled": false,
+                                                                 "clipboard.pauseUntil": 0]) { _, value in value }, forName: name)
+                    defer { defaults.setVolatileDomain(original, forName: name) }
+                    try phone.save([.text(freshText)])
+                }
+                #else
+                let cutoff = ContinuousClock.now + .seconds(5)
+                while try !lib.page().contains(where: { $0.name == freshText }) {
+                    guard ContinuousClock.now < cutoff else { throw RelayFailure.unavailable }
+                    try await Task.sleep(for: .milliseconds(25))
+                }
+                #endif
                 try testIntegrity(from: me, to: peer)
-                try write("result", "PASS direct duplex, repeat send updates history and receipt, queued LAN catch-up, integrity and archive")
+                try write("result", "PASS direct duplex, repeat send, queued LAN catch-up, immediate phone sends, integrity and archive")
                 return
             }
             stage = "cloud configuration"
@@ -387,6 +414,9 @@ enum QA {
         }
         let sender = try device("Sender")
         let destination = try device("Destination")
+        let foreground = try device("Foreground discovery")
+        let observer = try device("Foreground observer")
+        try await testForegroundDiscovery(from: foreground, observedBy: observer)
         let hub = try device("Hub", forwarding: true)
         let disabled = try device("Disabled")
         let now = Date.now
@@ -584,6 +614,33 @@ enum QA {
         guard try !sender.library.peers().contains(destination.me.peer),
               (try? sender.library.applyDirectory(old, from: hub.me.peer, selfID: sender.me.peer.id)) == nil,
               (try? await destination.refreshDirectory(at: lanAddress)) == nil else { throw RelayFailure.invalid }
+    }
+
+    private static func testForegroundDiscovery(from phone: Exchange, observedBy mac: Exchange) async throws {
+        for (exchange, peer) in [(phone, mac.me.peer), (mac, phone.me.peer)] {
+            try exchange.library.pair(peer)
+        }
+        let initial = Clip.text("Waiting before the phone publishes its service")
+        try mac.queue(initial)
+        mac.didDiscover = { [weak mac] services in
+            guard services.contains(phone.me.peer.service) else { return }
+            Task { [weak mac] in try await mac?.flushCopies(to: phone.me.peer, cloud: nil) }
+        }
+        mac.startBrowsing()
+        try phone.start()
+        func waitForDelivery(_ clip: Clip) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while try mac.library.deliveryStates(clip.id.uuidString)[phone.me.peer.id] != .received {
+                guard ContinuousClock.now < deadline else { throw RelayFailure.unavailable }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+        }
+        try await waitForDelivery(initial)
+        let reopened = Clip.text("Waiting while the phone service remains visible")
+        try mac.queue(reopened)
+        await phone.announceForeground()
+        try await waitForDelivery(reopened)
+        print("PASS paired device foreground announcement triggers queued delivery without rediscovery")
     }
     #endif
 }

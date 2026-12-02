@@ -635,6 +635,12 @@ struct MacMenuPointerExit: NSViewRepresentable {
             return
         }
         close()
+        status.menu = makeStatusMenu()
+        status.button?.performClick(nil)
+        status.menu = nil
+    }
+
+    func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
         let open = NSMenuItem(
             title: ClipRelayPreferences.localized("Open ClipRelay"),
@@ -642,11 +648,28 @@ struct MacMenuPointerExit: NSViewRepresentable {
         )
         open.target = self
         menu.addItem(open)
+        let workspaceItems: [(String, MacWorkspace.Page)] = [
+            ("Settings", .general),
+            ("Devices & Pairing", .devices),
+            ("Privacy & Security", .privacy)
+        ]
+        for (title, page) in workspaceItems {
+            let item = NSMenuItem(title: ClipRelayPreferences.localized(title),
+                                  action: #selector(showStatusMenuPage(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = page
+            menu.addItem(item)
+        }
         menu.addItem(.separator())
-        menu.addItem(withTitle: ClipRelayPreferences.localized("Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
-        status.menu = menu
-        status.button?.performClick(nil)
-        status.menu = nil
+        let quit = menu.addItem(withTitle: ClipRelayPreferences.localized("Quit"),
+                                action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        quit.target = NSApp
+        return menu
+    }
+
+    @objc private func showStatusMenuPage(_ item: NSMenuItem) {
+        guard let page = item.representedObject as? MacWorkspace.Page else { return }
+        showWorkspace(on: page)
     }
 
     @objc private func showMain() {

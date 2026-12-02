@@ -28,6 +28,8 @@ final class Exchange {
     private let io = DispatchQueue(label:"cc.macseek.cliprelay.transport")
     private var connections = 0
     private var endpoints: [String: Set<NWEndpoint>] = [:]
+    private var foregroundTokens: [String: String] = [:]
+    private var foregroundToken: String?
     private var nearby: [String:String] = [:]
     private var phoneInvitations: Set<String> = []
     private var localNetworkDenied = false
@@ -109,8 +111,13 @@ final class Exchange {
         guard advertisement == nil else { return }
         let service = NetService(domain: "local.", type: "_cliprelay._tcp.", name: me.peer.service, port: Int32(port))
         advertisement = service
-        setPairingTXT(inviting)
         service.publish()
+        setPairingTXT(inviting)
+    }
+
+    @MainActor func announceForeground() {
+        foregroundToken = UUID().uuidString
+        setPairingTXT(io.sync { invitation != nil })
     }
 
     func setLANDiscovery(_ enabled: Bool) {
@@ -129,6 +136,7 @@ final class Exchange {
             browser?.cancel()
             browser = nil
             endpoints.removeAll()
+            foregroundTokens.removeAll()
             nearby.removeAll()
             phoneInvitations.removeAll()
             localNetworkDenied = false
@@ -159,22 +167,32 @@ final class Exchange {
                 var next: [String: Set<NWEndpoint>] = [:]
                 var nearby: [String:String] = [:]
                 var phones: Set<String> = []
+                var tokens: [String: String] = [:]
                 for result in results {
                     if case .service(let name, let type, let domain, _) = result.endpoint {
                         next[name, default: []].insert(.service(name: name, type: type, domain: domain, interface: nil))
                         next[name, default: []].insert(result.endpoint)
-                        if name != self.me.peer.service, case .bonjour(let txt) = result.metadata,
-                           let label = txt["pair"], !label.isEmpty {
-                            nearby[name] = label
-                            if txt["platform"] == "ios" { phones.insert(name) }
+                        if name != self.me.peer.service, case .bonjour(let txt) = result.metadata {
+                            if let token = txt["foreground"], UUID(uuidString: token) != nil {
+                                tokens[name] = token
+                            }
+                            if let label = txt["pair"], !label.isEmpty {
+                                nearby[name] = label
+                                if txt["platform"] == "ios" { phones.insert(name) }
+                            }
                         }
                     }
                 }
                 let added = Set(next.keys).subtracting(self.endpoints.keys).subtracting([self.me.peer.service])
+                let foregrounded = tokens.compactMap { name, token in
+                    self.foregroundTokens[name] == token ? nil : name
+                }
                 self.endpoints=next
+                self.foregroundTokens = tokens
                 self.nearby=nearby
                 self.phoneInvitations = phones
-                if !added.isEmpty { self.didDiscover?(added) }
+                let online = added.union(foregrounded)
+                if !online.isEmpty { self.didDiscover?(online) }
             }
             self.browser = browser
             browser.start(queue: io)
@@ -252,6 +270,7 @@ final class Exchange {
     }
     private func setPairingTXT(_ active: Bool) {
         var record: [String: Data] = [:]
+        if let foregroundToken { record["foreground"] = Data(foregroundToken.utf8) }
         if active {
             record["pair"] = Data(me.peer.name.prefix(50).utf8)
             #if os(iOS)
@@ -629,6 +648,18 @@ final class Exchange {
     }
     func queue(_ clip: Clip, to peers: [Peer]) throws {
         try library.save(clip, source: "Local", targeted: (me, peers))
+    }
+
+    func flushCopies(to peer: Peer, cloud: Cloud?, ids: [String]? = nil) async throws {
+        for id in try ids ?? library.sharedSends(peer) {
+            try Task.checkCancellation()
+            guard transferAllowed() else { return }
+            _ = try library.prepareSharedSend(id, from: me, to: peer)
+            if ids != nil {
+                _ = try await flush(to: peer, cloud: cloud, only: id)
+            }
+        }
+        if ids == nil { _ = try await flush(to: peer, cloud: cloud) }
     }
 
     @discardableResult func flush(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil, only idFilter: String? = nil) async throws -> [String] {

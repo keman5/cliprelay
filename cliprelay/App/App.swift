@@ -117,18 +117,27 @@ import Network
             x.didUpdateDelivery = { [weak self] in
                 Task { @MainActor in self?.reload() }
             }
-            #if os(iOS)
             reload()
-            x.didSend = { [weak self] route in Task { @MainActor in self?.recordPhoneRoute(route) } }
-            x.didDiscover = { [weak self] services in
+            x.didDiscover = { [weak self, weak x] services in
                 Task { @MainActor in
-                    guard let self, self.peers.contains(where: { services.contains($0.service) }) else { return }
+                    guard let self else { return }
+                    let discovered = self.peers.filter { services.contains($0.service) }
+                    guard !discovered.isEmpty else { return }
+                    #if os(iOS)
                     self.retryPhoneSync()
+                    #else
+                    guard let x, self.macPauseUntil == nil, self.retriesMacSync else { return }
+                    for peer in discovered {
+                        try? await x.flushCopies(to: peer, cloud: nil)
+                    }
+                    self.reload()
+                    #endif
                 }
             }
+            #if os(iOS)
+            x.didSend = { [weak self] route in Task { @MainActor in self?.recordPhoneRoute(route) } }
             if !peers.isEmpty { startNetworking() }
             #else
-            reload()
             x.didSend = { [weak self] route in
                 Task { @MainActor in self?.recordTransfer(route) }
             }
@@ -281,6 +290,14 @@ import Network
         } else { startNetworking() }
     }
 
+    func phoneDidBecomeActive() {
+        reload()
+        guard !peers.isEmpty else { return }
+        startNetworking()
+        transfer?.announceForeground()
+        retryPhoneSync()
+    }
+
     private func retryPhoneSync() {
         guard UIApplication.shared.applicationState == .active, !peers.isEmpty, !ClipRelayPreferences.paused,
               ClipRelayPreferences.defaults.object(forKey: "phone.retry") as? Bool ?? true else { return }
@@ -297,10 +314,18 @@ import Network
         if send { syncRequested = true }
         #else
         let send = ClipRelayPreferences.defaults.bool(forKey: "phone.autoSend") && !ClipRelayPreferences.paused
-        try library.saveCopies(clips, source: "Local", sendToPeers: send, privateToDevice: !send)
-        if send {
-            if busy { phoneSendRequested = true }
-            else { Task { await syncConfigured(quietly: true) } }
+        let ids = try library.saveCopies(clips, source: "Local", sendToPeers: send, privateToDevice: !send)
+        if send, let transfer, !peers.isEmpty, !ids.isEmpty {
+            startNetworking()
+            let cloud = try? configuredCloud()
+            Task {
+                await withTaskGroup(of: Void.self) { group in
+                    for peer in peers {
+                        group.addTask { _ = try? await transfer.flushCopies(to: peer, cloud: cloud, ids: Array(ids)) }
+                    }
+                }
+                reload()
+            }
         }
         #endif
         page = 0
@@ -437,9 +462,12 @@ import Network
         }
     }
 
+    private var retriesMacSync: Bool {
+        clipboardSettings.object(forKey: "clipboard.flushOnReconnect") as? Bool ?? true
+    }
+
     private func syncIfDue() {
-        let retry = UserDefaults.standard.object(forKey: "clipboard.flushOnReconnect") as? Bool ?? true
-        guard macPauseUntil == nil, !busy, !peers.isEmpty, syncRequested || (retry && nextAutomaticSync <= .now) else { return }
+        guard macPauseUntil == nil, !busy, !peers.isEmpty, syncRequested || (retriesMacSync && nextAutomaticSync <= .now) else { return }
         syncRequested = false
         nextAutomaticSync = .now.addingTimeInterval(12)
         Task { await syncConfigured(quietly: true) }
@@ -469,6 +497,13 @@ import Network
         catch { (feedback ?? { self.notice = $0 })(error.localizedDescription) }
     }
 
+    private func configuredCloud() throws -> Cloud? {
+        let settings = ClipRelayPreferences.defaults
+        guard settings.bool(forKey: "relay.enabled") else { return nil }
+        let address = settings.string(forKey: "relay.url") ?? "https://cliprelay-test.macseek.cc"
+        return try Cloud(address, RelayCredential.read(address: address))
+    }
+
     func syncConfigured(_ clip: Clip? = nil, to peer: Peer? = nil, quietly: Bool = false, feedback: ((String) -> Void)? = nil) async {
         #if os(macOS)
         if macPauseUntil != nil {
@@ -476,11 +511,9 @@ import Network
             return
         }
         #endif
-        let settings = ClipRelayPreferences.defaults
-        let address = settings.string(forKey: "relay.url") ?? "https://cliprelay-test.macseek.cc"
         let cloud: Cloud?
         do {
-            cloud = try settings.bool(forKey: "relay.enabled") ? Cloud(address, RelayCredential.read(address: address)) : nil
+            cloud = try configuredCloud()
         } catch {
             let report = feedback ?? { self.notice = $0 }
             await sync(nil, clip: clip, to: peer, quietly: quietly) { result in
@@ -549,7 +582,22 @@ import Network
             peers = try transfer.library.peers()
             var routes:[String]=[], failures:[String]=[], unavailable:[String]=[]
             var received = 0
-            for peer in peers where destination == nil || destination?.id == peer.id {
+            let recipients = peers.filter { destination == nil || destination?.id == $0.id }
+            #if os(iOS)
+            if clip == nil {
+                // Check every peer before sending the backlog. An offline peer shouldn't delay the others.
+                await withTaskGroup(of: (String, Int?).self) { group in
+                    for peer in recipients {
+                        group.addTask { (peer.name, try? await transfer.pullLAN(from: peer)) }
+                    }
+                    for await (name, count) in group {
+                        if let count { received += count }
+                        else if cloud == nil { unavailable.append(name) }
+                    }
+                }
+            }
+            #endif
+            for peer in recipients {
                 try Task.checkCancellation()
                 #if os(macOS)
                 guard macPauseUntil == nil else { return }
@@ -568,15 +616,12 @@ import Network
                 catch {if !failures.contains(peer.name) {failures.append(peer.name)}}
                 do {routes += try await transfer.flushForwarded(to:peer,cloud:cloud)}
                 catch {if !failures.contains(peer.name) {failures.append(peer.name)}}
-                #if os(iOS)
-                let shouldPullLAN = clip == nil
-                #else
-                let shouldPullLAN = clip == nil && !quietly
-                #endif
-                if shouldPullLAN {
+                #if os(macOS)
+                if !quietly {
                     do { received += try await transfer.pullLAN(from: peer) }
                     catch { if cloud == nil { unavailable.append(peer.name) } }
                 }
+                #endif
             }
             if clip == nil {
                 var pullError: Error?
@@ -584,7 +629,7 @@ import Network
                     do { received += try await transfer.pull(cloud) }
                     catch { pullError = error }
                 }
-                for peer in peers where destination == nil || destination?.id == peer.id {
+                for peer in recipients {
                     try Task.checkCancellation()
                     try? await transfer.flushTerminalReceipts(to: peer, cloud: cloud)
                 }

@@ -10,7 +10,6 @@ enum ExtensionDelivery {
         let settings = ClipRelayPreferences.defaults
         let url = settings.string(forKey: "relay.url") ?? "https://cliprelay-test.macseek.cc"
         let cloud = settings.bool(forKey: "relay.enabled") ? try? Cloud(url, RelayCredential.read(address: url)) : nil
-        try? await Task.sleep(nanoseconds: 650_000_000)
         for peer in peers {
             for id in ids {
                 guard !Task.isCancelled else { return }
