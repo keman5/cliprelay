@@ -403,32 +403,46 @@ struct PairingSettings: View {
     }
 
 
-    private var directoryControls: some View {
-        Section("Member directory") {
+    @ViewBuilder private var directoryControls: some View {
+        Section {
             #if os(macOS)
             Toggle("Allow this Mac to relay on the local network", isOn: $forwarding)
             #else
             Toggle("Relay while app is open", isOn: $forwarding)
             #endif
             Toggle("Publish paired devices", isOn: $publishDirectory)
+        }
+        Section {
             let direct = (try? model.library?.directPeers()) ?? []
-            Picker("Trusted directory", selection: Binding(
-                get: { (try? model.library?.directoryOwner()) ?? "" },
-                set: { id in
-                    #if os(macOS)
-                    model.macOperation(at: "pairing.directory") { try model.library?.chooseDirectory(id) }
-                    #else
-                    model.operation { try model.library?.chooseDirectory(id) }
-                    #endif
-                    Task { try? await model.transfer?.refreshDirectory(); model.reload() }
-                }
-            )) {
-                Text("None").tag("")
-                ForEach(direct) { peer in Text(peer.name).tag(peer.id) }
+            let trusted = Set(((try? model.library?.trustedDirectoryDevices()) ?? []).map(\.id))
+            if direct.isEmpty {
+                Text("No paired devices").foregroundStyle(.secondary)
             }
-            #if os(macOS)
-            .macFeedbackTarget("pairing.directory")
-            #endif
+            ForEach(direct) { peer in
+                Toggle(peer.name, isOn: Binding(
+                    get: { trusted.contains(peer.id) },
+                    set: { enabled in
+                        #if os(macOS)
+                        guard model.macOperation(at: "pairing.directory.\(peer.id)", {
+                            try model.library?.setDirectoryTrust(enabled, for: peer.id)
+                        }) else { return }
+                        #else
+                        model.operation { try model.library?.setDirectoryTrust(enabled, for: peer.id) }
+                        guard model.notice.isEmpty else { return }
+                        #endif
+                        if enabled {
+                            Task { try? await model.transfer?.refreshDirectory(from: peer); model.reload() }
+                        }
+                    }
+                ))
+                #if os(macOS)
+                .macFeedbackTarget("pairing.directory.\(peer.id)")
+                #endif
+            }
+        } header: {
+            Text("Trusted devices")
+        } footer: {
+            Text("Allow selected devices to introduce their paired devices for clipboard sync.")
         }
     }
 

@@ -1887,55 +1887,108 @@
         }
       }
     },
-    "Trusted directory": {
+    "Trusted devices": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trusted directory"
+            "value": "Trusted devices"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "信任的目录"
+            "value": "信任的设备"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "信任的目錄"
+            "value": "信任的裝置"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "信頼する一覧"
+            "value": "信頼するデバイス"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "신뢰하는 목록"
+            "value": "신뢰하는 기기"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vertrauenswürdiges Verzeichnis"
+            "value": "Vertrauenswürdige Geräte"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Répertoire de confiance"
+            "value": "Appareils de confiance"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Directorio de confianza"
+            "value": "Dispositivos de confianza"
+          }
+        }
+      }
+    },
+    "Allow selected devices to introduce their paired devices for clipboard sync.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow selected devices to introduce their paired devices for clipboard sync."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选中的设备可以介绍与它们配对的设备，一起同步剪贴板。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選取的裝置可以介紹與它們配對的裝置，一起同步剪貼簿。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択したデバイスとペアリング済みのデバイスを、クリップボードの同期先に追加できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "선택한 기기에 페어링된 기기를 클립보드 동기화에 추가할 수 있습니다."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ausgewählte Geräte dürfen ihre gekoppelten Geräte für die Zwischenablage-Synchronisierung vorstellen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorisez les appareils sélectionnés à présenter leurs appareils jumelés pour synchroniser le presse-papiers."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permite que los dispositivos seleccionados incorporen sus dispositivos enlazados para sincronizar el portapapeles."
           }
         }
       }

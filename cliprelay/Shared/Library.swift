@@ -106,15 +106,9 @@ final class Library {
             INSERT INTO directory_revision SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM directory_revision);
             CREATE TRIGGER IF NOT EXISTS directory_insert AFTER INSERT ON peers BEGIN UPDATE directory_revision SET value=value+1; END;
             CREATE TRIGGER IF NOT EXISTS directory_delete AFTER DELETE ON peers BEGIN UPDATE directory_revision SET value=value+1; END;
-            CREATE TABLE IF NOT EXISTS directory_settings(slot INTEGER PRIMARY KEY, owner TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS directory_state(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS directory_members(id TEXT PRIMARY KEY, card BLOB NOT NULL, expires INTEGER NOT NULL);
-            CREATE VIEW IF NOT EXISTS effective_peers AS SELECT id,card FROM peers UNION ALL
-                SELECT id,card FROM directory_members WHERE expires>unixepoch()
-                AND EXISTS(SELECT 1 FROM directory_settings JOIN peers ON owner=peers.id)
-                AND id NOT IN(SELECT id FROM peers);
             """, nil, nil, nil) == SQLITE_OK else { throw RelayFailure.storage }
-        if try schemaVersion() < 6 {
+        if try schemaVersion() < 7 {
             try run("BEGIN IMMEDIATE")
             do {
                 if try schemaVersion() == 0 {
@@ -182,6 +176,45 @@ final class Library {
                         WHERE ranked.copy_rank=1
                         """)
                     try run("PRAGMA user_version=6")
+                }
+                if try schemaVersion() == 6 {
+                    try run("CREATE TABLE IF NOT EXISTS directory_settings(slot INTEGER PRIMARY KEY, owner TEXT NOT NULL)")
+                    try run("CREATE TABLE IF NOT EXISTS directory_members(id TEXT PRIMARY KEY, card BLOB NOT NULL, expires INTEGER NOT NULL)")
+                    try run("CREATE TABLE trusted_directory_devices(owner TEXT PRIMARY KEY NOT NULL)")
+                    try run("""
+                        INSERT INTO trusted_directory_devices
+                        SELECT DISTINCT owner FROM directory_settings JOIN peers ON peers.id=owner
+                        """)
+                    try run("DROP VIEW IF EXISTS effective_peers")
+                    try run("ALTER TABLE directory_members RENAME TO legacy_directory_members")
+                    try run("""
+                        CREATE TABLE directory_members(
+                            owner TEXT NOT NULL, id TEXT NOT NULL, card BLOB NOT NULL, expires INTEGER NOT NULL,
+                            PRIMARY KEY(owner,id)
+                        )
+                        """)
+                    try run("""
+                        INSERT INTO directory_members
+                        SELECT t.owner,m.id,m.card,m.expires FROM legacy_directory_members m
+                        CROSS JOIN trusted_directory_devices t
+                        """)
+                    try run("DROP TABLE legacy_directory_members")
+                    try run("DROP TABLE directory_settings")
+                    try run("""
+                        CREATE VIEW effective_peers AS
+                        SELECT id,card FROM peers
+                        UNION ALL
+                        SELECT id,card FROM (
+                            SELECT m.id,m.card,ROW_NUMBER() OVER (
+                                PARTITION BY m.id ORDER BY m.expires DESC,m.owner
+                            ) AS member_rank
+                            FROM directory_members m
+                            JOIN trusted_directory_devices t ON t.owner=m.owner
+                            JOIN peers p ON p.id=m.owner
+                            WHERE m.expires>unixepoch() AND m.id NOT IN (SELECT id FROM peers)
+                        ) WHERE member_rank=1
+                        """)
+                    try run("PRAGMA user_version=7")
                 }
                 try run("COMMIT")
             } catch { try? run("ROLLBACK"); throw error }
@@ -820,21 +853,23 @@ final class Library {
     func directPeers() throws -> [Peer] {
         try query("SELECT card FROM peers ORDER BY id"){self.blob($0,0)}.map{try Codec.read(Peer.self,$0)}
     }
-    func directoryOwner() throws -> String {
-        try query("SELECT owner FROM directory_settings"){self.string($0,0)}.first ?? ""
+    func trustedDirectoryDevices() throws -> [Peer] {
+        try query("SELECT card FROM peers JOIN trusted_directory_devices ON owner=id ORDER BY id") {
+            self.blob($0,0)
+        }.map { try Codec.read(Peer.self, $0) }
     }
-    func chooseDirectory(_ owner: String) throws {
+    func setDirectoryTrust(_ trusted: Bool, for owner: String) throws {
         lock.lock(); defer { lock.unlock() }
-        guard owner != (try directoryOwner()) else { return }
         try run("BEGIN IMMEDIATE")
         do {
-            try run("DELETE FROM directory_settings")
-            try run("DELETE FROM directory_members")
-            if !owner.isEmpty {
-                try run("INSERT INTO directory_settings SELECT 1,id FROM peers WHERE id=?",[.text(owner)])
-                guard try directoryOwner() == owner else { throw RelayFailure.unauthorized }
+            if trusted {
+                guard try !query("SELECT 1 FROM peers WHERE id=?", [.text(owner)], { _ in true }).isEmpty
+                else { throw RelayFailure.unauthorized }
+                try run("INSERT OR IGNORE INTO trusted_directory_devices VALUES(?)", [.text(owner)])
+            } else {
+                try removeDirectoryTrust(from: owner)
+                try pruneDirectoryJobs()
             }
-            try pruneDirectoryJobs()
             try run("COMMIT")
         } catch { try? run("ROLLBACK"); throw error }
     }
@@ -855,21 +890,25 @@ final class Library {
         lock.lock(); defer { lock.unlock() }
         try run("BEGIN IMMEDIATE")
         do {
-            guard try directoryOwner() == owner.id, try directPeers().contains(owner) else { throw RelayFailure.unauthorized }
+            guard try trustedDirectoryDevices().contains(owner) else { throw RelayFailure.unauthorized }
             if let old = try query("SELECT revision,digest FROM directory_state WHERE owner=?", [.text(owner.id)], {
                 (sqlite3_column_int64($0,0),self.string($0,1))
             }).first {
                 guard update.revision > old.0 || update.revision == old.0 && digest == old.1 else { throw RelayFailure.unauthorized }
             }
             try run("INSERT OR REPLACE INTO directory_state VALUES(?,?,?)", [.text(owner.id),.text(String(update.revision)),.text(digest)])
-            try run("DELETE FROM directory_members")
+            try run("DELETE FROM directory_members WHERE owner=?", [.text(owner.id)])
             for peer in members where peer.id != selfID && peer.id != owner.id {
-                try run("INSERT INTO directory_members VALUES(?,?,unixepoch()+?)",
-                        [.text(peer.id),.bytes(try Codec.pack(peer)),.text(String(Int(MemberDirectory.lease)))])
+                try run("INSERT INTO directory_members VALUES(?,?,?,unixepoch()+?)",
+                        [.text(owner.id),.text(peer.id),.bytes(try Codec.pack(peer)),.text(String(Int(MemberDirectory.lease)))])
             }
             try pruneDirectoryJobs()
             try run("COMMIT")
         } catch { try? run("ROLLBACK"); throw error }
+    }
+    private func removeDirectoryTrust(from owner: String) throws {
+        try run("DELETE FROM trusted_directory_devices WHERE owner=?", [.text(owner)])
+        try run("DELETE FROM directory_members WHERE owner=?", [.text(owner)])
     }
     private func pruneDirectoryJobs() throws {
         try run("DELETE FROM pending WHERE peer NOT IN (SELECT id FROM effective_peers)")
@@ -883,11 +922,11 @@ final class Library {
         do {
             let copies = try query("SELECT id FROM hub_history WHERE hub=?", [.text(peer.id)]) { self.string($0, 0) }
             for id in copies { try removeHubCopy(id, from: peer) }
+            let wasDirectory = try trustedDirectoryDevices().contains { $0.id == peer.id }
             try run("DELETE FROM peers WHERE id=?",[.text(peer.id)])
             try run("DELETE FROM lan_addresses WHERE peer=?", [.text(peer.id)])
-            if try directoryOwner() == peer.id {
-                try run("DELETE FROM directory_settings")
-                try run("DELETE FROM directory_members")
+            if wasDirectory {
+                try removeDirectoryTrust(from: peer.id)
                 try pruneDirectoryJobs()
             }
             try run("DELETE FROM pending WHERE peer=?",[.text(peer.id)])

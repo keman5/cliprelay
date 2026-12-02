@@ -151,9 +151,9 @@ struct MacHistory: View {
             .help("Batch manage")
             .accessibilityLabel("Batch manage")
             filterButton(.kind, title: "Filter by type", symbol: "square.grid.2x2",
-                         count: all.filter(matchesKind).count, active: !kinds.isEmpty || pinnedOnly)
+                         active: !kinds.isEmpty || pinnedOnly)
             filterButton(.source, title: "Filter by source", symbol: "laptopcomputer.and.iphone",
-                         count: all.filter(matchesSource).count, active: !sources.isEmpty)
+                         active: !sources.isEmpty)
             if pinnedOnly || !kinds.isEmpty || !sources.isEmpty {
                 Button(action: clearFilters) { Image(systemName: "xmark.circle") }
                     .buttonStyle(.plain).help("Clear all filters").accessibilityLabel("Clear all filters")
@@ -166,13 +166,12 @@ struct MacHistory: View {
         .padding(.vertical, 10)
     }
 
-    private func filterButton(_ target: Filter, title: String, symbol: String, count: Int, active: Bool) -> some View {
+    private func filterButton(_ target: Filter, title: String, symbol: String, active: Bool) -> some View {
         Button {
             filter = filter == target ? nil : target
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                Text(count, format: .number).monospacedDigit()
                 Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
             }
             .padding(.horizontal, 8)
@@ -183,7 +182,6 @@ struct MacHistory: View {
         .buttonStyle(.plain)
         .help(Text(LocalizedStringKey(title)))
         .accessibilityLabel(Text(LocalizedStringKey(title)))
-        .accessibilityValue("\(count) items")
         .popover(isPresented: Binding(get: { filter == target }, set: { if !$0 && filter == target { filter = nil } }), arrowEdge: .bottom) {
             filterPanel(target, title: title)
         }
@@ -202,22 +200,18 @@ struct MacHistory: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if target == .kind {
                         ForEach(MacClipKind.allCases) { kind in
-                            filterOption(kind.title, symbol: kind.symbol, value: kind, picks: $kinds,
-                                         count: all.filter { $0.macKind == kind }.count)
+                            filterOption(kind.title, symbol: kind.symbol, value: kind, picks: $kinds)
                         }
                         Toggle(isOn: $pinnedOnly) {
                             HStack {
                                 Image(systemName: "pin").frame(width: 16)
                                 Text("Pinned")
-                                Spacer()
-                                Text(all.filter(\.pinned).count, format: .number).foregroundStyle(.secondary)
                             }
                         }.toggleStyle(.checkbox)
                     } else {
-                        let groups = Dictionary(grouping: all, by: source(for:))
-                        ForEach(groups.keys.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }, id: \.self) { source in
-                            filterOption(source.title, symbol: "laptopcomputer", value: source,
-                                         picks: $sources, count: groups[source]?.count ?? 0)
+                        let availableSources = Set(all.map(source(for:)))
+                        ForEach(availableSources.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }, id: \.self) { source in
+                            filterOption(source.title, symbol: "laptopcomputer", value: source, picks: $sources)
                         }
                     }
                 }
@@ -230,15 +224,13 @@ struct MacHistory: View {
     }
 
     private func filterOption<Value: Hashable>(_ title: String, symbol: String, value: Value,
-                                                picks: Binding<Set<Value>>, count: Int) -> some View {
+                                                picks: Binding<Set<Value>>) -> some View {
         Toggle(isOn: Binding(get: { picks.wrappedValue.contains(value) }, set: { selected in
             if selected { picks.wrappedValue.insert(value) } else { picks.wrappedValue.remove(value) }
         })) {
             HStack {
                 Image(systemName: symbol).frame(width: 16)
                 Text(title).lineLimit(1)
-                Spacer()
-                Text(count, format: .number).foregroundStyle(.secondary)
             }
         }
         .toggleStyle(.checkbox)

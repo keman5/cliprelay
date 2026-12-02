@@ -482,10 +482,17 @@ final class Exchange {
         didUpdateDelivery?()
         return try Envelope.seal(Data(forward.id.uuidString.utf8), from: me, to: sender, purpose: "forward-ack")
     }
-    func refreshDirectory(at address: NWEndpoint? = nil) async throws {
-        let id = try library.directoryOwner()
-        guard !id.isEmpty, let owner = try library.directPeers().first(where: { $0.id == id }),
-              let endpoint = address ?? endpoint(for: owner) else { return }
+    func refreshDirectory() async throws {
+        let devices = try library.trustedDirectoryDevices()
+        await withTaskGroup(of: Void.self) { group in
+            for device in devices {
+                group.addTask { try? await self.refreshDirectory(from: device) }
+            }
+        }
+    }
+
+    func refreshDirectory(from owner: Peer, at address: NWEndpoint? = nil) async throws {
+        guard let endpoint = address ?? endpoint(for: owner) else { return }
         let nonce = UUID()
         let request = try Envelope.seal(Data(nonce.uuidString.utf8), from: me, to: owner, purpose: "directory-request")
         let wire = try await exchange(request, endpoint: endpoint, pairing: false, timeout: 2)

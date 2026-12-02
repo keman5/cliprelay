@@ -557,8 +557,8 @@ enum QA {
         try sender.library.unpair(destination.me.peer)
         try destination.library.unpair(sender.me.peer)
         for client in [sender, destination] {
-            try client.library.chooseDirectory(hub.me.peer.id)
-            try await client.refreshDirectory(at: lanAddress)
+            try client.library.setDirectoryTrust(true, for: hub.me.peer.id)
+            try await client.refreshDirectory(from: hub.me.peer, at: lanAddress)
         }
         guard try sender.library.peers().contains(destination.me.peer),
               try destination.library.peers().contains(sender.me.peer) else { throw RelayFailure.invalid }
@@ -610,10 +610,41 @@ enum QA {
         }
         let old = try hub.library.publishedDirectory(UUID(), requester: sender.me.peer.id)
         try hub.library.unpair(destination.me.peer)
-        try await sender.refreshDirectory(at: lanAddress)
+        try await sender.refreshDirectory(from: hub.me.peer, at: lanAddress)
         guard try !sender.library.peers().contains(destination.me.peer),
               (try? sender.library.applyDirectory(old, from: hub.me.peer, selfID: sender.me.peer.id)) == nil,
-              (try? await destination.refreshDirectory(at: lanAddress)) == nil else { throw RelayFailure.invalid }
+              (try? await destination.refreshDirectory(from: hub.me.peer, at: lanAddress)) == nil else { throw RelayFailure.invalid }
+
+        let secondHub = try device("Second hub", forwarding: true)
+        let offlineHub = try device("Offline hub")
+        let unique = try device("Second hub member")
+        try secondHub.library.pair(sender.me.peer)
+        try secondHub.library.pair(destination.me.peer)
+        try secondHub.library.pair(unique.me.peer)
+        try hub.library.pair(destination.me.peer)
+        try sender.library.pair(hub.me.peer, address: "127.0.0.1:48233")
+        try sender.library.pair(secondHub.me.peer, address: "127.0.0.1:48239")
+        try sender.library.pair(offlineHub.me.peer, address: "127.0.0.1:48240")
+        try sender.library.setDirectoryTrust(true, for: secondHub.me.peer.id)
+        try sender.library.setDirectoryTrust(true, for: offlineHub.me.peer.id)
+        try secondHub.start(port: 48239)
+        try await sender.refreshDirectory()
+        let trustedIDs = try Library(sender.library.root).trustedDirectoryDevices().map(\.id)
+        guard Set(trustedIDs) == [hub.me.peer.id, secondHub.me.peer.id, offlineHub.me.peer.id],
+              try sender.library.peers().filter({ $0.id == destination.me.peer.id }).count == 1,
+              try sender.library.peers().contains(unique.me.peer),
+              (try? sender.library.setDirectoryTrust(true, for: unique.me.peer.id)) == nil
+        else { throw RelayFailure.invalid }
+        try sender.library.setDirectoryTrust(false, for: secondHub.me.peer.id)
+        guard try sender.library.peers().contains(destination.me.peer),
+              try !sender.library.peers().contains(unique.me.peer),
+              try sender.library.directPeers().contains(secondHub.me.peer)
+        else { throw RelayFailure.invalid }
+        try sender.library.unpair(hub.me.peer)
+        guard try !sender.library.peers().contains(destination.me.peer),
+              try sender.library.trustedDirectoryDevices() == [offlineHub.me.peer]
+        else { throw RelayFailure.invalid }
+        print("PASS multiple trusted devices, overlapping members, and independent removal")
     }
 
     private static func testForegroundDiscovery(from phone: Exchange, observedBy mac: Exchange) async throws {
