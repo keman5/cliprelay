@@ -185,6 +185,15 @@ try {
   await composer.press('Enter');
   await page.getByRole('status').filter({ hasText: '已归档至「未分类」' }).waitFor();
   assert.equal(await page.getByRole('tab', { name: /^原账号专用分类 \(/ }).count(), 0);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, 'writeText', {
+      value: async (text) => { window.verifiedClipboardText = text; },
+    });
+  });
+  const copyEntry = page.getByRole('button', { name: '复制条目 另一个账号的条目', exact: true });
+  await copyEntry.click();
+  await copyEntry.getByText('已复制', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.verifiedClipboardText), '另一个账号的条目');
   assert.deepEqual(errors, []);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));

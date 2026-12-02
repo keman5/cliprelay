@@ -1,7 +1,7 @@
 import type { FilterOptions } from './clipboardLogic';
 
 type HistoryFilters = Omit<FilterOptions, 'now' | 'page'>;
-type HistoryView = HistoryFilters & { page: number; clearScope: string | null };
+export type HistoryView = HistoryFilters & { page: number; clearScope: string | null };
 
 export const initialHistoryView: HistoryView = {
   categoryTab: 'ALL',
