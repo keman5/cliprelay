@@ -66,20 +66,21 @@ struct MacHistorySources {
         let pairedNames = Set(peers.map(\.name))
         self.pairedNames = pairedNames
         var reported: [String: Set<SourceDevice>] = [:]
-        for row in rows where !row.fromHub && (row.received ?? pairedNames.contains(row.source)) {
-            if let device = row.sourceDevice { reported[row.source, default: []].insert(device) }
+        for row in rows where !row.fromHub {
+            if let device = row.sourceDevice, let peer = row.receivedPeerName(knownPeerNames: pairedNames) {
+                reported[peer, default: []].insert(device)
+            }
         }
         reportedDevices = reported
     }
 
     func source(for row: Summary) -> MacHistorySource {
-        if row.received ?? pairedNames.contains(row.source) {
-            if let device = row.sourceDevice { return .peer(row.source, device) }
-            if row.fromHub { return .peer(row.source, nil) }
-            if let reported = reportedDevices[row.source] {
-                return .peer(row.source, reported.count == 1 ? reported.first : nil)
+        if let peer = row.receivedPeerName(knownPeerNames: pairedNames) {
+            if let device = row.sourceDevice { return .peer(peer, device) }
+            if !row.fromHub, let reported = reportedDevices[peer], reported.count == 1 {
+                return .peer(peer, reported.first)
             }
-            return .peer(row.source, nil)
+            return .peer(peer, nil)
         }
         if let device = row.sourceDevice, device != SourceDevice.current { return .imported(device) }
         return .thisMac

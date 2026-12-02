@@ -25,11 +25,20 @@ struct PhoneHistory: View {
     @AppStorage(ClipRelayPreferences.phoneCapture, store: ClipRelayPreferences.defaults) private var capture: Bool
 
     private struct Search: Equatable { let text: String; let revision: Int }
-    private func device(_ row: Summary) -> String {
-        (row.received ?? model.peers.contains(where: { $0.name == row.source })) ? row.source : ""
-    }
+    private var peerNames: Set<String> { Set(model.peers.map(\.name)) }
+
     private var visible: [Summary] {
-        found.filter { (!pinned || $0.pinned) && (kinds.isEmpty || kinds.contains($0.macKind)) && (sources.isEmpty || sources.contains(device($0))) }
+        let knownNames = peerNames
+        return found.filter { row in
+            (!pinned || row.pinned) && (kinds.isEmpty || kinds.contains(row.macKind)) &&
+            (sources.isEmpty || sources.contains(row.receivedPeerName(knownPeerNames: knownNames) ?? ""))
+        }
+    }
+
+    private var sourceChoices: [String] {
+        let knownNames = peerNames
+        let names = found.compactMap { $0.receivedPeerName(knownPeerNames: knownNames) }
+        return Set(names).union(sources).union([""]).sorted()
     }
     private var eligible: Set<String> { checked.intersection(visible.filter { !$0.fromHub }.map(\.id)) }
 
@@ -158,7 +167,7 @@ struct PhoneHistory: View {
                         }
                     }
                     Section("Filter by source") {
-                        ForEach(Set(found.map(device)).union(sources).union([""]).sorted(), id: \.self) { name in
+                        ForEach(sourceChoices, id: \.self) { name in
                             Toggle(name.isEmpty ? ClipRelayPreferences.localized("This iPhone") : name,
                                    isOn: Binding(get: { sources.contains(name) }, set: { selected in
                                        if selected { sources.insert(name) } else { sources.remove(name) }

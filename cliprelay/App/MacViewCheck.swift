@@ -92,7 +92,7 @@ enum MacViewCheck {
     }
 
     private static func checkHistorySourceIcons() throws {
-        func row(_ source: String, _ device: SourceDevice? = nil, received: Bool = true) -> Summary {
+        func row(_ source: String, _ device: SourceDevice? = nil, received: Bool? = true) -> Summary {
             Summary(id: UUID().uuidString, name: "QA text", kind: "Text", source: source, pinned: false,
                     received: received, sourceDevice: device)
         }
@@ -104,15 +104,21 @@ enum MacViewCheck {
         let iPhone = row("QA iPhone 17")
         let book = row("QA MacBook Pro")
         let unnamed = row("Office device")
-        let sources = MacHistorySources(rows: [local, mini, oldMini, iPad, iPhone, book, unnamed], peers: [])
+        let oldPhone = row("iPhone", received: nil)
+        let unpairedLegacy = row("Other iPhone", received: nil)
+        let paired = try Identity(secret: Data(repeating: 36, count: 32), name: "iPhone").peer
+        let sources = MacHistorySources(rows: [local, mini, oldMini, iPad, iPhone, book, unnamed, oldPhone], peers: [paired])
         guard sources.source(for: local) == .thisMac,
+              sources.source(for: oldPhone) == .peer("iPhone", nil),
+              sources.source(for: unpairedLegacy) == .thisMac,
+              oldPhone.sourceDevice == nil,
               sources.source(for: mini) == sources.source(for: oldMini),
-              sources.source(for: mini).device == .macMini,
-              sources.source(for: iPad).device == .iPad,
+              sources.source(for: mini) == .peer(mini.source, .macMini),
+              sources.source(for: iPad) == .peer(iPad.source, .iPad),
               oldMini.sourceDevice == nil,
-              sources.source(for: iPhone).device == nil,
-              sources.source(for: book).device == nil,
-              sources.source(for: unnamed).device == nil,
+              sources.source(for: iPhone) == .peer(iPhone.source, nil),
+              sources.source(for: book) == .peer(book.source, nil),
+              sources.source(for: unnamed) == .peer(unnamed.source, nil),
               MacHistorySources.confirmedDevice(in: [mini]) == .macMini,
               MacHistorySources.confirmedDevice(in: [mini, oldMini]) == nil,
               MacHistorySources.confirmedDevice(in: [localWithDevice, local]) == nil,

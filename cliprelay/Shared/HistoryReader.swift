@@ -18,6 +18,12 @@ struct Summary: Identifiable, Sendable, Equatable {
     var historyRank: Int64 = 0
     var fromHub = false
     var sourceDevice: SourceDevice? = nil
+
+    func receivedPeerName(knownPeerNames: Set<String>) -> String? {
+        // Old rows can have a source name without a recorded direction.
+        let isReceived = received ?? knownPeerNames.contains(source)
+        return isReceived ? source : nil
+    }
 }
 
 final class HistoryReader {

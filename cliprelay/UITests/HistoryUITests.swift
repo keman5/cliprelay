@@ -69,6 +69,16 @@ final class HistoryUITests: XCTestCase {
             XCTAssertEqual(sourceIcons.count, hasIcon ? 1 : 0)
             app.buttons["Done"].tap()
         }
+
+        app.buttons["Filter"].tap()
+        let studio = app.switches["Studio Mac"]
+        for _ in 0..<3 where !studio.isHittable { app.swipeUp() }
+        XCTAssertTrue(studio.waitForExistence(timeout: 5))
+        studio.switches.firstMatch.tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(clipboardRows(in: app, startingWith: "Known source fixture").firstMatch.exists)
+        XCTAssertTrue(clipboardRows(in: app, startingWith: "Unknown source fixture").firstMatch.exists)
+        XCTAssertTrue(clipboardRows(in: app, startingWith: "Legacy source fixture").firstMatch.waitForNonExistence(timeout: 5))
     }
 
     @MainActor func testSendingUsesItemMenuWithoutDeliveryStatus() {
