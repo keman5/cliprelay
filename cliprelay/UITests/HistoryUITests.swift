@@ -2,6 +2,28 @@ import XCTest
 import UIKit
 
 final class HistoryUITests: XCTestCase {
+    @MainActor func testShorteningHistoryRetentionRequiresConfirmation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--history-ui-qa", "-AppleLanguages", "(en)",
+                               "-setupGuide.dismissed", "YES", "-ui.language", "en", "-phone.retentionHours", "0"]
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        app.buttons["Storage"].tap()
+        let retention = app.descendants(matching: .any)["phone.storage.retention"].firstMatch
+        XCTAssertTrue(retention.waitForExistence(timeout: 5), app.debugDescription)
+        retention.tap()
+        for title in ["24 hours", "7 days", "30 days", "Forever"] {
+            XCTAssertTrue(app.buttons[title].exists, app.debugDescription)
+        }
+        for _ in 0..<2 {
+            app.buttons["24 hours"].tap()
+            XCTAssertTrue(app.buttons["phone.toast.confirm"].waitForExistence(timeout: 5))
+            app.buttons["phone.toast.cancel"].tap()
+            retention.tap()
+        }
+    }
+
     @MainActor func testHistorySourceIconsRequireRecordedDevice() {
         continueAfterFailure = false
         let app = XCUIApplication()

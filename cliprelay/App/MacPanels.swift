@@ -387,7 +387,7 @@ struct MacSettingsPanel: View {
     @AppStorage(ClipRelayPreferences.macMaskSensitive) private var maskSensitive: Bool
     @AppStorage(ClipRelayPreferences.macMaskCodes) private var maskCodes: Bool
     @AppStorage(MacHistoryAuthentication.preference) private var biometrics: Bool
-    @AppStorage("mac.historyRetentionHours") private var retentionHours = 0
+    @AppStorage(ClipRelayPreferences.historyRetentionKey) private var retentionHours = 0
     @State private var credential = ""
     @State private var testing = false
     @State private var confirmRemove = false
@@ -572,10 +572,7 @@ struct MacSettingsPanel: View {
             MacSettingsCard(title: "History") {
                 row("历史保留时长", "超过期限的本机历史会自动删除，置顶条目会保留。") {
                     Picker("历史保留时长", selection: Binding(get: { retentionHours }, set: changeRetention)) {
-                        Text("24 小时").tag(24)
-                        Text("7 天").tag(168)
-                        Text("30 天").tag(720)
-                        Text("永久").tag(0)
+                        historyRetentionOptions
                     }.pickerStyle(.segmented).labelsHidden().fixedSize().macFeedbackTarget("settings.retention")
                 }
                 Divider()
@@ -635,7 +632,7 @@ struct MacSettingsPanel: View {
     }
 
     private func changeRetention(_ hours: Int) {
-        if hours > 0 && (retentionHours == 0 || hours < retentionHours) {
+        if ClipRelayPreferences.shortensHistoryRetention(from: retentionHours, to: hours) {
             pendingRetention = hours
             confirmRetention = true
         } else {

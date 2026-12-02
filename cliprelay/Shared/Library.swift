@@ -537,11 +537,7 @@ final class Library {
     }
 
     @discardableResult func purgeExpired() throws -> Bool {
-        #if os(macOS)
-        let hours = UserDefaults.standard.integer(forKey: "mac.historyRetentionHours")
-        #else
-        let hours = ClipRelayPreferences.defaults.integer(forKey: "phone.retentionHours")
-        #endif
+        let hours = ClipRelayPreferences.historyRetentionHours
         let now = Date.now.timeIntervalSince1970
         let cutoff = now - Double(hours) * 3_600
         let condition = "expires <= CAST(? AS REAL)" + (hours > 0 ? " OR (pinned=0 AND captured <= CAST(? AS REAL))" : "")

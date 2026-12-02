@@ -40,6 +40,13 @@ enum MacClipKind: String, CaseIterable, Identifiable {
     }
 }
 
+@ViewBuilder var historyRetentionOptions: some View {
+    Text("24 小时").tag(24)
+    Text("7 天").tag(168)
+    Text("30 天").tag(720)
+    Text("永久").tag(0)
+}
+
 struct ClipSourceDeviceIcon: View {
     let row: Summary
 

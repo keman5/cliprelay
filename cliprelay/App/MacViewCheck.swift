@@ -1511,7 +1511,7 @@ enum MacViewCheck {
               abs(paired.timeIntervalSinceNow) < 5 else { throw RelayFailure.invalid }
 
         let defaults = UserDefaults.standard
-        let key = "mac.historyRetentionHours"
+        let key = ClipRelayPreferences.historyRetentionKey
         let domain = UserDefaults.argumentDomain
         let previous = defaults.volatileDomain(forName: domain)
         defer { defaults.setVolatileDomain(previous, forName: domain) }

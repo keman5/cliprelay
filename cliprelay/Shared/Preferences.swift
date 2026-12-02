@@ -52,6 +52,17 @@ enum ClipRelayPreferences {
         set { defaults.set(newValue, forKey: "ui.theme") }
     }
 
+    #if os(macOS)
+    static let historyRetentionKey = "mac.historyRetentionHours"
+    #else
+    static let historyRetentionKey = "phone.retentionHours"
+    #endif
+    static var historyRetentionHours: Int { defaults.integer(forKey: historyRetentionKey) }
+
+    static func shortensHistoryRetention(from currentHours: Int, to newHours: Int) -> Bool {
+        newHours > 0 && (currentHours == 0 || newHours < currentHours)
+    }
+
     static var paused: Bool { defaults.double(forKey: "clipboard.pauseUntil") > Date.now.timeIntervalSince1970 }
     #if os(iOS)
     static let phoneCaptureKey = "phone.captureVersion"

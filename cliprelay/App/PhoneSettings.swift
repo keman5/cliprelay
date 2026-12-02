@@ -78,7 +78,7 @@ struct PhonePrivacyStorage: View {
     @AppStorage(ClipRelayPreferences.phoneHistoryLock, store: ClipRelayPreferences.defaults) private var locked: Bool
     @AppStorage(ClipRelayPreferences.phoneMaskSensitive, store: ClipRelayPreferences.defaults) private var sensitive: Bool
     @AppStorage(ClipRelayPreferences.phoneMaskCodes, store: ClipRelayPreferences.defaults) private var codes: Bool
-    @AppStorage("phone.retentionHours", store: ClipRelayPreferences.defaults) private var retention = 0
+    @AppStorage(ClipRelayPreferences.historyRetentionKey, store: ClipRelayPreferences.defaults) private var retention = 0
     @AppStorage(ClipRelayPreferences.phoneAutoSend, store: ClipRelayPreferences.defaults) private var autoSend: Bool
     @AppStorage(ClipRelayPreferences.phoneCapture, store: ClipRelayPreferences.defaults) private var capture: Bool
     @AppStorage(ClipRelayPreferences.phoneDiscovery, store: ClipRelayPreferences.defaults) private var discovery: Bool
@@ -123,15 +123,16 @@ struct PhonePrivacyStorage: View {
     private var storageSettings: some View {
         Section("Storage") {
             Picker("历史保留时长", selection: Binding(get: { retention }, set: { hours in
-                if hours > 0 && (retention == 0 || hours < retention) {
+                if ClipRelayPreferences.shortensHistoryRetention(from: retention, to: hours) {
                     model.confirmOnPhone(ClipRelayPreferences.localized("缩短历史保留时长？"),
                                          button: "应用", destructive: true) {
                         authorize { retention = hours }
                     }
                 } else { retention = hours }
             })) {
-                Text("24 小时").tag(24); Text("7 天").tag(168); Text("30 天").tag(720); Text("永久").tag(0)
+                historyRetentionOptions
             }
+            .accessibilityIdentifier("phone.storage.retention")
             Button("Clear list cache") { model.library?.clearReadCache(); model.notice = ClipRelayPreferences.localized("已清理读取缓存") }
             Button("导出全部历史") {
                 guard let library = model.library else { return }
