@@ -1,7 +1,7 @@
 import {
   INITIAL_CATEGORIES, normalizeUsername, validateUsername, validatePassword, validWorkspace,
-  type ClipboardItem, type SessionData, type WorkspaceRevision,
 } from '../shared/clipnote';
+import { readWorkspace, saveWorkspace } from './workspace';
 
 interface Env {
   DB: D1Database;
@@ -29,11 +29,6 @@ async function tokenHash(request: Request) {
   const token = request.headers.get('Cookie')?.match(/(?:^|;\s*)__Host-clipnote=([a-f0-9]{64})(?:;|$)/)?.[1];
   return token ? digest(token) : '';
 }
-async function workspace(env: Env, user: User, remember: boolean): Promise<SessionData> {
-  const rows = await env.DB.prepare('SELECT data FROM items WHERE user_id = ? ORDER BY id').bind(user.id).all<{ data: string }>();
-  const items = rows.results.map(row => JSON.parse(row.data) as ClipboardItem).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  return { account: { username: user.display_name, categories: JSON.parse(user.categories), items, createdAt: user.created_at }, revision: user.revision, remember };
-}
 async function startSession(request: Request, env: Env, user: User, remember: boolean) {
   const token = random();
   const now = Date.now();
@@ -43,7 +38,7 @@ async function startSession(request: Request, env: Env, user: User, remember: bo
     env.DB.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, remember) SELECT ?, id, ?, ? FROM users WHERE id = ? AND locked_until <= ?').bind(await digest(token), now + (remember ? 30 : 1) * 86400000, remember ? 1 : 0, user.id, now),
   ]);
   if (!results[1].meta.changes) return fail('账号登录已暂停，请稍后重试', 429);
-  return json(await workspace(env, user, remember), 200, { 'Set-Cookie': cookie(token, remember) });
+  return json(await readWorkspace(env.DB, user, remember), 200, { 'Set-Cookie': cookie(token, remember) });
 }
 async function api(request: Request, env: Env) {
   const path = new URL(request.url).pathname;
@@ -100,26 +95,13 @@ async function api(request: Request, env: Env) {
     return json({ ok: true }, 200, { 'Set-Cookie': cookie('', false, true) });
   }
   const session = await env.DB.prepare('SELECT users.*, sessions.remember FROM sessions JOIN users ON users.id = sessions.user_id WHERE token_hash = ? AND expires_at > ?').bind(hash, Date.now()).first<User & { remember: number }>();
-  if (path === '/api/session' && request.method === 'GET') return json(session ? await workspace(env, session, !!session.remember) : null);
+  if (path === '/api/session' && request.method === 'GET') return json(session ? await readWorkspace(env.DB, session, !!session.remember) : null);
   if (!session) return fail('登录已过期，请重新登录', 401);
   if (path === '/api/workspace' && request.method === 'PUT') {
     const body = await request.json();
     if (!validWorkspace(body)) return fail('剪切板数据无效或超出容量上限');
-    const before = await env.DB.prepare('SELECT id, data FROM items WHERE user_id = ?').bind(session.id).all<{ id: string; data: string }>();
-    // Guard every write by the same revision so a stale tab cannot overwrite newer data.
-    const guard = 'EXISTS (SELECT 1 FROM users WHERE id = ? AND revision = ?)';
-    const params = [session.id, body.revision];
-    const next = new Map(body.items.map(item => [item.id, JSON.stringify(item)]));
-    const previous = new Map(before.results.map(row => [row.id, row.data]));
-    const statements: D1PreparedStatement[] = [];
-    const removed = [...previous.keys()].filter(id => !next.has(id));
-    if (removed.length) statements.push(env.DB.prepare(`DELETE FROM items WHERE user_id = ? AND id IN (SELECT value FROM json_each(?)) AND ${guard}`).bind(session.id, JSON.stringify(removed), ...params));
-    const changed = [...next].filter(([id, data]) => previous.get(id) !== data).map(([, data]) => JSON.parse(data));
-    for (let i = 0; i < changed.length; i += 50) statements.push(env.DB.prepare(`INSERT INTO items (user_id, id, data) SELECT ?, json_extract(value, '$.id'), value FROM json_each(?) WHERE ${guard} ON CONFLICT(user_id, id) DO UPDATE SET data = excluded.data`).bind(session.id, JSON.stringify(changed.slice(i, i + 50)), ...params));
-    statements.push(env.DB.prepare('UPDATE users SET categories = ?, revision = revision + 1 WHERE id = ? AND revision = ?').bind(JSON.stringify(body.categories), ...params));
-    const results = await env.DB.batch(statements);
-    if (!results.at(-1)!.meta.changes) return fail('云端数据已有更新，请重新加载后再操作', 409);
-    return json({ revision: body.revision + 1 } satisfies WorkspaceRevision);
+    const saved = await saveWorkspace(env.DB, session.id, body);
+    return saved ? json(saved) : fail('云端数据已有更新，请重新加载后再操作', 409);
   }
   return fail('接口不存在', 404);
 }

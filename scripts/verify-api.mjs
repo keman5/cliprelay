@@ -35,6 +35,14 @@ if (base.includes('localhost') || base.includes('127.0.0.1')) {
   assert.equal((await call('/workspace', 'PUT', { ...state, revision: 1, items: bulk }, cookieA)).status, 200);
   assert.equal((await call('/session', 'GET', undefined, cookieA)).data.account.items.length, 1000);
   assert.equal((await call('/workspace', 'PUT', { ...state, revision: 2, items: [] }, cookieA)).status, 200);
+  const candidates = ['left', 'right'].map(id => ({ ...item, id }));
+  const results = await Promise.all(candidates.map(candidate =>
+    call('/workspace', 'PUT', { ...state, revision: 3, items: [candidate] }, cookieA)));
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+  const winner = candidates[results.findIndex(result => result.status === 200)];
+  const afterConcurrentWrites = (await call('/session', 'GET', undefined, cookieA)).data;
+  assert.equal(afterConcurrentWrites.revision, 4);
+  assert.deepEqual(afterConcurrentWrites.account.items, [winner]);
 }
 assert.equal((await call('/logout', 'POST', undefined, cookieA)).status, 200);
 assert.equal((await call('/session', 'GET', undefined, cookieA)).data, null);
@@ -52,5 +60,5 @@ assert.deepEqual((await call('/session', 'GET', undefined, b.cookie)).data.accou
 assert.equal((await call('/login', 'POST', { username: names[1], password, remember: false })).status, 429);
 await call('/logout', 'POST', undefined, login.cookie);
 await call('/logout', 'POST', undefined, b.cookie);
-console.log('PASS: registration, duplicate prevention, hashing boundary, session, persistence, isolation, conflict, validation, logout, login, temporary lockout' + (base.includes('localhost') ? ', 1000 × 5000 Unicode characters' : ''));
+console.log('PASS: registration, duplicate prevention, hashing boundary, session, persistence, isolation, conflict, validation, logout, login, temporary lockout' + (base.includes('localhost') ? ', 1000 × 5000 Unicode characters and concurrent writes' : ''));
 console.log('Test users (cleanup via D1): ' + names.join(', '));
