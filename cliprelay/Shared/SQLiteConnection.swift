@@ -35,9 +35,17 @@ final class SQLiteConnection {
     }
 
     func write<T>(_ body: () throws -> T) throws -> T {
+        try transaction("BEGIN IMMEDIATE", body)
+    }
+
+    func readSnapshot<T>(_ body: () throws -> T) throws -> T {
+        try transaction("BEGIN DEFERRED", body)
+    }
+
+    private func transaction<T>(_ begin: String, _ body: () throws -> T) throws -> T {
         lock()
         defer { unlock() }
-        try run("BEGIN IMMEDIATE")
+        try run(begin)
         do {
             let result = try body()
             try run("COMMIT")

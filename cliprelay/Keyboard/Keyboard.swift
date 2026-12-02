@@ -458,10 +458,22 @@ final class Keyboard: UIInputViewController {
             tabs.heightAnchor.constraint(equalToConstant: 33), gear.trailingAnchor.constraint(equalTo: head.trailingAnchor, constant: -6),
             filterKey.trailingAnchor.constraint(equalTo: gear.leadingAnchor)])
         stack.addArrangedSubview(head)
-        let count = (try? pinnedOnly ? library?.phraseCount() : library?.recordCount(kind: filter)) ?? 0
-        page = min(page, max(0, (count-1)/30))
-        let records = pinnedOnly ? [] : (try? library?.page(kind: filter, offset: page * 30, pinnedFirst: true)) ?? []
-        let saved = pinnedOnly ? (try? library?.phrases(offset: page*30)) ?? [] : []
+        let pageSize = HistoryReader.pageSize
+        let count: Int
+        let records: [Summary]
+        let saved: [SavedPhrase]
+        if pinnedOnly {
+            count = (try? library?.phraseCount()) ?? 0
+            page = min(page, max(0, (count - 1) / pageSize))
+            records = []
+            saved = (try? library?.phrases(offset: page * pageSize, limit: pageSize)) ?? []
+        } else {
+            let history = try? library?.keyboardHistoryPage(kind: filter, index: page)
+            count = history?.count ?? 0
+            page = history?.index ?? 0
+            records = history?.rows ?? []
+            saved = []
+        }
         let caption = UILabel()
         caption.textAlignment = .center; caption.textColor = muted; caption.font = .systemFont(ofSize: 11)
         caption.text = hint.isEmpty ? String(format: localize("Item capacity"), count, max(1000,count)) : hint
@@ -532,10 +544,10 @@ final class Keyboard: UIInputViewController {
             label.text = localize(hasFullAccess ? "No items" : "Full access required")
             lines.addArrangedSubview(label)
         }
-        if page > 0 || (page + 1) * 30 < count {
+        if page > 0 || (page + 1) * pageSize < count {
             let prev = button("‹", name: localize("Previous page")) { k in k.page -= 1; k.render() }
             let next = button("›", name: localize("Next page")) { k in k.page += 1; k.render() }
-            prev.isEnabled = page > 0; next.isEnabled = (page + 1) * 30 < count
+            prev.isEnabled = page > 0; next.isEnabled = (page + 1) * pageSize < count
             let pager = horizontal([prev,next]); pager.distribution = .fillEqually; lines.addArrangedSubview(pager)
         }
         view.layoutIfNeeded()

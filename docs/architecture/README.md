@@ -22,7 +22,7 @@ flowchart LR
 | 网页领域与 API | `shared/clipnote.ts` 定义会话和工作区 JSON、账号与内容限制及请求校验。 `src/utils/clipboardLogic.ts` 定义浏览器条目编辑和时间线。 `worker/index.ts` 路由并执行 HTTP 入口约束，`worker/session.ts` 拥有账号认证、Cookie 与登录锁定。 `src/utils/api.ts` 处理浏览器请求。 | `npm run lint`、`npm test`、`scripts/verify-api.mjs` |
 | 网页持久化与配置 | D1 迁移负责表结构。 `worker/workspace.ts` 用账号和版本保护批量工作区写入，并在一个 D1 读取批次中生成一致的工作区快照。 `wrangler.jsonc` 定义运行绑定。 | 根目录 `build.sh`、`deploy.sh` |
 | 原生 UI 与主应用状态 | `App.swift` 中的主线程 `Model` 持有运行中的同步实例、页面投影和通知。Mac 工作区、菜单栏和 iOS 历史分别拥有各自的交互状态，统一使用 Library 的历史投影与搜索。键盘保留针对小窗口的分页。 | `scripts/build.sh --mac-view-qa` 和 iOS UI tests |
-| 原生历史与缓存 | `Shared/Library.swift` 管理历史写入、排序、暂存和读缓存。 `Shared/LibrarySchema.swift` 拥有数据库结构和向前迁移。`Shared/SQLiteConnection.swift` 统一拥有连接、预编译语句、互斥访问和写事务。App、键盘、分享扩展可各自打开同一 iOS App Group 库。 `Archive.swift` 负责备份格式。 | `App/QA.swift` 和 `App/MacViewCheck.swift` |
+| 原生历史与缓存 | `Shared/Library.swift` 管理历史写入和过期维护。`Shared/HistoryReader.swift` 管理列表、搜索、分页和读缓存。`Shared/LibrarySchema.swift` 拥有数据库结构和向前迁移。`Shared/SQLiteConnection.swift` 管理连接、语句、互斥访问和事务。App、键盘、分享扩展可各自打开同一 iOS App Group 库。`Archive.swift` 负责备份格式。 | `App/QA.swift` 和 `App/MacViewCheck.swift` |
 | 原生配对与设备目录 | `Shared/PeerDirectory.swift` 拥有直接配对、当前可用设备、可信目录和局域网地址。目录变更在写事务中清理失去信任的发送任务。撤销配对时 Library 在同一事务中移除该设备的历史缓存。 | `--network-qa` |
 | 原生协议与设备身份 | `Shared/Wire.swift` 拥有条目、配对与加密信封的数据契约。身份与中继凭据分别用 Keychain 保存。 | `scripts/verify.mjs`、`--network-qa` |
 | 原生传输与失败恢复 | `Shared/Transport.swift` 的 `Exchange` 运行局域网发现、配对、接力和回执。`Shared/LANFrame.swift` 管理 TCP 帧及单次请求的完成、超时和取消。`Shared/Cloud.swift` 拥有 HTTPS 中继、配置与凭据。`Shared/DeliveryQueue.swift` 管理待发数据、重发、回执和租约。`Shared/Synchronization.swift` 拥有一次同步的发送、接收与回执顺序。应用与扩展各自决定何时触发同步。 | `--network-qa`、`scripts/verify.mjs --local-only` 或 `--duplex-only` |

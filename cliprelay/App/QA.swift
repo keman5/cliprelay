@@ -369,14 +369,32 @@ enum QA {
               try library.recordCount(kind: "Pinned", search: "keep") == 1,
               try library.recordCount(kind: "Text", search: "fixture") == 30,
               stats.entries == 31, stats.historyBytes > 0, stats.jobs == 0 else { throw RelayFailure.invalid }
+        let firstPage = try library.keyboardHistoryPage(kind: "Text", index: -1)
+        let lastPage = try library.keyboardHistoryPage(kind: "Text", index: Int.max)
+        guard firstPage.count == 31, firstPage.index == 0, firstPage.rows.count == 30,
+              firstPage.rows.first?.id == pinned.id.uuidString,
+              lastPage.count == 31, lastPage.index == 1, lastPage.rows.count == 1 else { throw RelayFailure.invalid }
         var conflict = pinned
         conflict.bytes = Data("different".utf8)
         guard (try? library.save(conflict, source: "QA")) == nil,
               try library.clip(pinned.id.uuidString).bytes == pinned.bytes else { throw RelayFailure.invalid }
         let extensionConnection = try Library(dir)
-        try extensionConnection.delete(pinned.id.uuidString)
+        let snapshotConnection = try SQLiteConnection(dir.appendingPathComponent(Library.databaseFilename), readOnly: true)
+        let pinnedQuery = "SELECT COUNT(*) FROM clipboard_history WHERE history_pinned=1"
+        try snapshotConnection.readSnapshot {
+            let pinnedCount = try snapshotConnection.query(pinnedQuery) { sqlite3_column_int($0, 0) }.first
+            let version = try snapshotConnection.changeVersion()
+            try extensionConnection.delete(pinned.id.uuidString)
+            let countAfterDelete = try snapshotConnection.query(pinnedQuery) { sqlite3_column_int($0, 0) }.first
+            guard pinnedCount == 1, countAfterDelete == 1,
+                  try snapshotConnection.changeVersion() == version else { throw RelayFailure.invalid }
+        }
+        let resized = try library.keyboardHistoryPage(kind: "Text", index: lastPage.index)
         guard try library.page(kind: "Pinned", search: "keep").isEmpty,
-              try library.recordCount(kind: "Pinned", search: "keep") == 0 else { throw RelayFailure.invalid }
+              try library.recordCount(kind: "Pinned", search: "keep") == 0,
+              resized.count == 30, resized.index == 0, resized.rows.count == 30,
+              !resized.rows.contains(where: { $0.id == pinned.id.uuidString }) else { throw RelayFailure.invalid }
+        print("PASS keyboard history snapshot and external deletion clamp the cached last page")
         try testHistoryDuplicates(in: dir.appendingPathComponent("duplicates"))
     }
 
