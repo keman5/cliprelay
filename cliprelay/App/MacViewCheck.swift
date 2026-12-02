@@ -21,6 +21,11 @@ enum MacViewCheck {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         try QA.testHistoryDuplicates(in: root.appendingPathComponent("duplicates"))
+        try QA.testSourceDevices(in: root.appendingPathComponent("source-devices"))
+        guard SourceDevice.allCases.allSatisfy({
+            NSImage(systemSymbolName: $0.symbol, accessibilityDescription: $0.title) != nil
+        }) else { throw RelayFailure.invalid }
+        try checkHistorySourceIcons()
         try checkClipboard(model, in: root)
         try checkComposerPaste(in: root.appendingPathComponent("composer"))
         try checkAutomaticSync(model)
@@ -82,6 +87,31 @@ enum MacViewCheck {
         try checkWorkspaceFocus(model, size: size)
         try checkShortcutRecorder(size: size)
         try checkDeleteShortcut(model, size: size)
+    }
+
+    private static func checkHistorySourceIcons() throws {
+        func row(_ source: String, _ device: SourceDevice? = nil, received: Bool = true) -> Summary {
+            Summary(id: UUID().uuidString, name: "QA text", kind: "Text", source: source, pinned: false,
+                    received: received, sourceDevice: device)
+        }
+        let local = row("iPhone", received: false)
+        let mini = row("Desk computer", .macMini)
+        let oldMini = row("Desk computer")
+        let iPad = row("Office tablet", .iPad)
+        let iPhone = row("QA iPhone 17")
+        let book = row("QA MacBook Pro")
+        let unnamed = row("Office device")
+        let sources = MacHistorySources(rows: [local, mini, oldMini, iPad, iPhone, book, unnamed], peers: [])
+        guard sources.source(for: local) == .thisMac,
+              sources.source(for: mini) == sources.source(for: oldMini),
+              sources.source(for: mini).device == .macMini,
+              sources.source(for: iPad).device == .iPad,
+              oldMini.sourceDevice == nil,
+              sources.source(for: iPhone).device == nil,
+              sources.source(for: book).device == nil,
+              sources.source(for: unnamed).device == nil
+        else { throw RelayFailure.invalid }
+        print("PASS Mac history uses confirmed device types and keeps legacy peer grouping")
     }
 
     @MainActor private static func checkMenuImage(in root: URL, window: NSWindow) throws {

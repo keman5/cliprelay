@@ -9,8 +9,10 @@ struct ArchiveSettings: View {
     @State private var password = ""
     @State private var picking = false
     @State private var working = false
+    #if os(macOS)
     @State private var confirm = false
     @State private var contents: ClipArchive.Contents?
+    #endif
     @State private var exportURL: URL?
     #if os(iOS)
     @State private var sharingBackup = false
@@ -24,11 +26,7 @@ struct ArchiveSettings: View {
             importMessage
         }
         #else
-        settings.confirmationDialog("Import clipboard backup?", isPresented: $confirm, titleVisibility: .visible) {
-            importActions
-        } message: {
-            importMessage
-        }
+        settings
         #endif
     }
 
@@ -66,8 +64,19 @@ struct ArchiveSettings: View {
                 Task { @MainActor in
                     defer { working = false }
                     do {
-                        contents = try await Task.detached { try ClipArchive.read(url, password: secret) }.value
+                        let loaded = try await Task.detached { try ClipArchive.read(url, password: secret) }.value
+                        #if os(macOS)
+                        contents = loaded
                         confirm = true
+                        #else
+                        let message = String(localized: "\(loaded.count) records to check for duplicates. \(loaded.skipped) private or unavailable records skipped.",
+                                             locale: Locale(identifier: ClipRelayPreferences.resolvedLanguage))
+                        if loaded.count == 0 { report(message, creating: false) }
+                        else {
+                            model.confirmOnPhone(ClipRelayPreferences.localized("Import clipboard backup?"),
+                                                 message: message, button: "Import") { commit(loaded) }
+                        }
+                        #endif
                     } catch { report(error.localizedDescription, creating: false) }
                 }
             } catch { report(error.localizedDescription, creating: false) }
@@ -127,8 +136,13 @@ struct ArchiveSettings: View {
     }
     #endif
 
+    #if os(macOS)
     @ViewBuilder private var importActions: some View {
-        Button("Import") { commit() }.disabled((contents?.count ?? 0) == 0)
+        Button("Import") {
+            guard let contents else { return }
+            self.contents = nil
+            commit(contents)
+        }.disabled((contents?.count ?? 0) == 0)
         Button("Cancel", role: .cancel) { contents = nil }
     }
 
@@ -137,6 +151,7 @@ struct ArchiveSettings: View {
             Text("\(contents.count) records to check for duplicates. \(contents.skipped) private or unavailable records skipped.")
         }
     }
+    #endif
 
     private func export() {
         guard let library = model.library else { return }
@@ -174,9 +189,8 @@ struct ArchiveSettings: View {
         #endif
     }
 
-    private func commit() {
-        guard let contents, let library = model.library else { return }
-        self.contents = nil
+    private func commit(_ contents: ClipArchive.Contents) {
+        guard let library = model.library else { return }
         working = true
         Task { @MainActor in
             defer { working = false }

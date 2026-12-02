@@ -2,6 +2,7 @@
 import Foundation
 import Network
 import CryptoKit
+import SQLite3
 #if os(macOS)
 import AppKit
 import LocalAuthentication
@@ -34,6 +35,7 @@ enum QA {
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
             let me=try Identity(secret:Curve25519.KeyAgreement.PrivateKey().rawRepresentation,name:sender ? "QA Mac":"QA iPhone")
             try ClipArchive.selfCheck(in: dir.appendingPathComponent("archive-tests"))
+            try testSourceDevices(in: dir.appendingPathComponent("source-devices"))
             let lib=try Library(dir.appendingPathComponent("vault"))
             try testPages(in: dir.appendingPathComponent("page-tests"))
             let backup = dir.appendingPathComponent("phone.clipnote")
@@ -86,6 +88,7 @@ enum QA {
             let imported = try Library(dir.appendingPathComponent("imports"))
             guard try imported.importArchive(contents.records.map { ($0.clip, $0.source, $0.pinned) }) == 2,
                   let pinned = try imported.page(kind: "Pinned").first,
+                  pinned.sourceDevice == .iPhone || pinned.sourceDevice == .iPad,
                   try imported.clip(pinned.id).plain == "Sample",
                   let file = try imported.page(kind: "File").first,
                   try imported.clip(file.id).bytes == Data([1, 2, 3]) else { throw RelayFailure.invalid }
@@ -138,6 +141,8 @@ enum QA {
                     try await ex.pullHistory(from: peer)
                     let rows = try lib.page(pinnedFirst: true) + lib.page(offset: 30, pinnedFirst: true)
                     guard rows.count == 37, rows.first?.id == pinnedID, rows.first?.fromHub == true,
+                          let origin = rows.first?.sourceDevice,
+                          [.macBook, .macMini, .mac].contains(origin),
                           !rows.contains(where: { $0.name == privateClip.name }),
                           !rows.contains(where: { $0.name == "Copied.txt" || $0.name == "public.png" }),
                           let screenshot = rows.first(where: { $0.name == "Mac.png" }),
@@ -161,7 +166,10 @@ enum QA {
             guard try await ex.flush(to: peer, cloud: nil) == ["LAN"] else { throw RelayFailure.invalid }
             try await wait {
                 guard let row = try lib.page().first(where: { $0.name == opposite && $0.source == peer.name }) else { return false }
-                return try lib.clip(row.id).text == opposite
+                let origins: [SourceDevice] = sender ? [.iPhone, .iPad] : [.macBook, .macMini, .mac]
+                guard let origin = row.sourceDevice, origins.contains(origin) else { throw RelayFailure.invalid }
+                let clip = try lib.clip(row.id)
+                return clip.text == opposite && clip.sourceDevice == origin.rawValue
             }
             if ProcessInfo.processInfo.environment["CLIPRELAY_QA_DUPLEX_ONLY"] == "1" {
                 stage = "repeat send refreshes existing history"
@@ -183,7 +191,9 @@ enum QA {
                         let rows = try lib.macHistory()
                         guard let newest = rows.first, newest.name == "Repeated clipboard text", let date = newest.date,
                               let intervening = rows.first(where: { $0.name == "Newer intervening text" })?.date else { return false }
+                        let origin = newest.sourceDevice
                         return date >= intervening && rows.count(where: { $0.name == "Repeated clipboard text" }) == 1
+                            && (origin == .macBook || origin == .macMini || origin == .mac)
                     }
                 }
                 stage = "queued LAN catch-up before browser discovery"
@@ -349,6 +359,46 @@ enum QA {
         try extensionConnection.delete(pinned.id.uuidString)
         guard try library.page(kind: "Pinned", search: "keep").isEmpty else { throw RelayFailure.invalid }
         try testHistoryDuplicates(in: dir.appendingPathComponent("duplicates"))
+    }
+
+    static func testSourceDevices(in dir: URL) throws {
+        guard SourceDevice.macModel("Mac16,10", hasInternalBattery: false) == .macMini,
+              SourceDevice.macModel("Mac16,8", hasInternalBattery: true) == .macBook,
+              SourceDevice.mobileModel("iPad17,4") == .iPad, SourceDevice.mobileModel("iPhone18,3") == .iPhone,
+              let local = SourceDevice.current else { throw RelayFailure.invalid }
+        let library = try Library(dir)
+        let capture = Clip.text("Locally captured device")
+        try library.saveCopies([capture], source: "QA")
+        var remote = Clip.text("Received with source metadata")
+        remote.sourceDevice = local == .iPad ? SourceDevice.macMini.rawValue : SourceDevice.iPad.rawValue
+        try library.save(remote, source: "Renamed peer", received: true)
+        let legacy = Clip.text("Received without source metadata")
+        try library.save(legacy, source: "MacBook", received: true)
+        let oldLocal = Clip.text("Local history from before source metadata")
+        _ = try library.importArchive([(oldLocal, "Local", false)])
+        do {
+            var db: OpaquePointer?
+            defer { sqlite3_close(db) }
+            guard sqlite3_open_v2(dir.appendingPathComponent("history.sqlite").path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+                  sqlite3_exec(db, """
+                      UPDATE clips SET received=0, source_device='\(local.rawValue)' WHERE id='\(oldLocal.id.uuidString)';
+                      PRAGMA user_version=8;
+                      """, nil, nil, nil) == SQLITE_OK
+            else { throw RelayFailure.storage }
+        }
+        let migrated = try Library(dir)
+        let rows = try migrated.macHistory()
+        guard rows.first(where: { $0.id == capture.id.uuidString })?.sourceDevice == local,
+              rows.first(where: { $0.id == legacy.id.uuidString })?.sourceDevice == nil,
+              let oldRow = rows.first(where: { $0.id == oldLocal.id.uuidString }),
+              oldRow.sourceDevice == nil,
+              try migrated.clip(oldLocal.id.uuidString).sourceDevice == nil,
+              rows.first(where: { $0.id == remote.id.uuidString })?.sourceDevice?.rawValue == remote.sourceDevice,
+              try migrated.hubClip(remote.id).sourceDevice == remote.sourceDevice else { throw RelayFailure.invalid }
+        let copied = try migrated.saveCopies([Clip.text(oldLocal.name)], source: "QA")
+        guard copied == [oldLocal.id.uuidString],
+              try migrated.clip(oldLocal.id.uuidString).sourceDevice == local.rawValue else { throw RelayFailure.invalid }
+        print("PASS source device persistence and removal of inferred legacy metadata")
     }
 
     static func testHistoryDuplicates(in dir: URL) throws {

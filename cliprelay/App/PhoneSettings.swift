@@ -4,7 +4,6 @@ import SwiftUI
 struct PhoneConnection: View {
     @ObservedObject var model: Model
     @AppStorage("clipboard.pauseUntil", store: ClipRelayPreferences.defaults) private var pauseUntil: Double = 0
-    @State private var syncResult: String?
     var body: some View {
         Section("Sync") {
             TimelineView(.periodic(from: .now, by: 2)) { context in
@@ -23,8 +22,7 @@ struct PhoneConnection: View {
                     Divider()
                     HStack {
                         Button("Sync now") {
-                            syncResult = nil
-                            Task { await model.syncConfigured(feedback: { syncResult = $0 }) }
+                            Task { await model.syncConfigured() }
                         }
                             .disabled(model.busy || model.peers.isEmpty || paused)
                         Spacer()
@@ -33,7 +31,6 @@ struct PhoneConnection: View {
                             pauseUntil = paused ? 0 : Date.now.addingTimeInterval(900).timeIntervalSince1970
                         }
                     }.buttonStyle(.borderless)
-                    if let syncResult { Text(syncResult).font(.footnote).foregroundStyle(.secondary) }
                 }.padding(.vertical, 4)
             }
         }
@@ -46,7 +43,6 @@ struct PhonePeerInfo: View {
     var local = false
     @State private var note = ""
     @State private var testID: String?
-    @State private var testError: String?
     var body: some View {
         LabeledContent("Fingerprint") { Text(peer.fingerprint).font(.caption.monospaced()).textSelection(.enabled) }
         Button("复制指纹") {
@@ -62,17 +58,14 @@ struct PhonePeerInfo: View {
                 Task {
                     let clip = Clip.text("随贴同步测试")
                     testID = clip.id.uuidString
-                    testError = nil
                     var feedback: String?
                     await model.syncConfigured(clip, to: peer, feedback: { feedback = $0 })
-                    if model.deliveryStates(for: clip.id.uuidString)[peer.id] == nil { testError = feedback }
+                    if model.deliveryStates(for: clip.id.uuidString)[peer.id] == nil, let feedback { model.notice = feedback }
                 }
             } label: { Label("发送测试文字", systemImage: "paperplane") }
             .disabled(model.busy || ClipRelayPreferences.paused)
             if let testID, let state = model.deliveryStates(for: testID)[peer.id] {
                 Text(state.phoneTitle).font(.footnote)
-            } else if let testError {
-                Text(testError).font(.footnote).foregroundStyle(.secondary)
             }
         }
     }
@@ -91,8 +84,6 @@ struct PhonePrivacyStorage: View {
     @AppStorage("phone.discovery", store: ClipRelayPreferences.defaults) private var discovery = true
     @AppStorage("phone.retry", store: ClipRelayPreferences.defaults) private var retry = true
     @AppStorage("phone.syncSound", store: ClipRelayPreferences.defaults) private var sound = false
-    @State private var confirmWipe = false
-    @State private var proposedHours: Int?
     @State private var exporting = false
     @State private var file: URL?
     var body: some View {
@@ -132,7 +123,12 @@ struct PhonePrivacyStorage: View {
     private var storageSettings: some View {
         Section("Storage") {
             Picker("历史保留时长", selection: Binding(get: { retention }, set: { hours in
-                if hours > 0 && (retention == 0 || hours < retention) { proposedHours = hours } else { retention = hours }
+                if hours > 0 && (retention == 0 || hours < retention) {
+                    model.confirmOnPhone(ClipRelayPreferences.localized("缩短历史保留时长？"),
+                                         button: "应用", destructive: true) {
+                        authorize { retention = hours }
+                    }
+                } else { retention = hours }
             })) {
                 Text("24 小时").tag(24); Text("7 天").tag(168); Text("30 天").tag(720); Text("永久").tag(0)
             }
@@ -154,15 +150,12 @@ struct PhonePrivacyStorage: View {
                     } catch { model.notice = error.localizedDescription }
                 }
             }.disabled(exporting || model.library == nil)
-            Button("清空全部历史", role: .destructive) { confirmWipe = true }
-        }
-        .alert("清空全部历史？", isPresented: $confirmWipe) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { authorize { try model.library?.clearHistory() } }
-        }
-        .alert("缩短历史保留时长？", isPresented: Binding(get: { proposedHours != nil }, set: { if !$0 { proposedHours = nil } }), presenting: proposedHours) { hours in
-            Button("Cancel", role: .cancel) {}
-            Button("应用", role: .destructive) { authorize { retention = hours } }
+            Button("清空全部历史", role: .destructive) {
+                model.confirmOnPhone(ClipRelayPreferences.localized("清空全部历史？"),
+                                     button: "Delete", destructive: true) {
+                    authorize { try model.library?.clearHistory() }
+                }
+            }
         }
         .sheet(isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } })) {
             if let file { PhoneShare(url: file, removeAfterSharing: true) }

@@ -2,28 +2,33 @@ import XCTest
 import UIKit
 
 final class HistoryUITests: XCTestCase {
-    @MainActor func testSendingUsesInlineDeliveryStatus() {
+    @MainActor func testSendingUsesItemMenuWithoutDeliveryStatus() {
         let app = XCUIApplication()
         app.launchArguments = ["--history-ui-qa", "--fixture-history", "-AppleLanguages", "(en)", "-setupGuide.dismissed", "YES", "-ui.language", "en"]
         app.launch()
-        let send = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "history.send.")).firstMatch
-        XCTAssertTrue(send.waitForExistence(timeout: 5))
-        send.tap()
+        let actions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.actions.'")).firstMatch
+        XCTAssertTrue(actions.waitForExistence(timeout: 5))
+        actions.tap()
+        app.buttons["Send to devices"].tap()
         app.buttons["Studio Mac"].tap()
-        XCTAssertTrue(app.staticTexts["Waiting for the device"].waitForExistence(timeout: 12))
+        actions.tap()
+        XCTAssertTrue(app.buttons["Cancel delivery"].waitForExistence(timeout: 5))
+        app.buttons["Cancel delivery"].tap()
+        app.buttons["Studio Mac"].tap()
+        XCTAssertFalse(app.staticTexts["Waiting for the device"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["phone.notice"].exists)
         app.tabBars.buttons["Settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].exists)
     }
 
-    @MainActor func testInlineNoticeKeepsNavigationUsable() {
+    @MainActor func testToastKeepsNavigationUsable() {
         let app = XCUIApplication()
         app.launchArguments = ["--history-ui-qa", "--pending-notice", "-AppleLanguages", "(en)", "-setupGuide.dismissed", "YES", "-ui.language", "en"]
         app.launch()
-        let pending = app.staticTexts["Pending · Studio Mac"]
+        let pending = app.buttons["phone.toast.copy"]
         let tabs = app.tabBars
         XCTAssertTrue(pending.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["phone.inlineNotice"].exists)
+        XCTAssertEqual(pending.label, "Pending · Studio Mac")
         XCTAssertGreaterThan(pending.frame.minY, app.navigationBars["History"].frame.maxY)
         XCTAssertLessThan(pending.frame.maxY, tabs.firstMatch.frame.minY)
         tabs.buttons["Devices"].tap()
@@ -31,6 +36,26 @@ final class HistoryUITests: XCTestCase {
         tabs.buttons["Settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].exists)
         XCTAssertFalse(pending.exists)
+    }
+
+    @MainActor func testReceivedToastCopiesOriginalClipboardContent() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--history-ui-qa", "--received-toast", "-AppleLanguages", "(en)", "-setupGuide.dismissed", "YES", "-ui.language", "en"]
+        app.launch()
+        let toast = app.buttons["phone.toast.copy"]
+        XCTAssertTrue(toast.waitForExistence(timeout: 5))
+        XCTAssertEqual(toast.label, "Received")
+        let changeCount = UIPasteboard.general.changeCount
+        toast.tap()
+        XCTAssertTrue(toast.waitForNonExistence(timeout: 3))
+        XCTAssertGreaterThan(UIPasteboard.general.changeCount, changeCount)
+        let composer = app.textFields["New text"]
+        composer.press(forDuration: 1)
+        let paste = app.menuItems["Paste"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 4))
+        paste.tap()
+        XCTAssertEqual(composer.value as? String, "Received clipboard fixture")
     }
 
     @MainActor func testKeyboardCapturesCopiedURL() {
@@ -126,7 +151,7 @@ final class HistoryUITests: XCTestCase {
         copy.tap()
         app.activate()
         allowPasteIfAsked()
-        XCTAssertTrue(app.staticTexts[fixture + "?copied=link#history"].waitForExistence(timeout: 8))
+        XCTAssertTrue(clipboardRows(in: app, startingWith: fixture + "?copied=link#history").firstMatch.waitForExistence(timeout: 8))
     }
 
     @MainActor func testSafariCopyAddress() throws {
@@ -185,7 +210,7 @@ final class HistoryUITests: XCTestCase {
         let id = row.identifier
         app.buttons[id.replacingOccurrences(of: "history.row.", with: "history.actions.")].tap()
         app.buttons["Delete"].tap()
-        app.alerts["Delete clipboard item?"].buttons["Delete"].tap()
+        app.buttons["phone.toast.confirm"].tap()
         XCTAssertTrue(app.buttons[id].waitForNonExistence(timeout: 5))
         return id
     }
@@ -199,7 +224,7 @@ final class HistoryUITests: XCTestCase {
         app.launch()
         app.buttons["Paste"].tap()
         allowPasteIfAsked()
-        XCTAssertTrue(app.staticTexts[url.absoluteString].waitForExistence(timeout: 8))
+        XCTAssertTrue(clipboardRows(in: app, startingWith: url.absoluteString).firstMatch.waitForExistence(timeout: 8))
     }
 
     @MainActor private func openClipboardHistory() -> XCUIApplication {
@@ -246,8 +271,8 @@ final class HistoryUITests: XCTestCase {
             format: "label IN %@", ["Allow Paste", "允许粘贴", "允許貼上"]
         )).firstMatch
         if allowPaste.waitForExistence(timeout: 5) { allowPaste.tap() }
-        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts[url.absoluteString].waitForExistence(timeout: 5))
+        XCTAssertTrue(clipboardRows(in: app, startingWith: text).firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(clipboardRows(in: app, startingWith: url.absoluteString).firstMatch.waitForExistence(timeout: 5))
 
         tabs.buttons["Settings"].tap()
         captureSwitch.switches.firstMatch.tap()
@@ -280,28 +305,39 @@ final class HistoryUITests: XCTestCase {
         let id = original.identifier
         add("Recent entry")
         XCTAssertEqual(rowActions("actions").count, 2)
-        XCTAssertFalse(rowActions("send").firstMatch.isEnabled)
+        XCTAssertFalse(rowActions("send").firstMatch.exists)
 
+        let originalRow = app.buttons[id.replacingOccurrences(of: "history.actions.", with: "history.row.")]
+        let recentRow = clipboardRows(in: app, startingWith: "Recent entry").firstMatch
         app.buttons[id].tap()
         app.buttons["Pin"].tap()
-        XCTAssertLessThan(app.staticTexts["Original entry"].frame.minY, app.staticTexts["Recent entry"].frame.minY)
+        XCTAssertLessThan(originalRow.frame.minY, recentRow.frame.minY)
         app.buttons[id].tap()
         app.buttons["Unpin"].tap()
-        XCTAssertGreaterThan(app.staticTexts["Original entry"].frame.minY, app.staticTexts["Recent entry"].frame.minY)
+        XCTAssertGreaterThan(originalRow.frame.minY, recentRow.frame.minY)
 
         add("Original entry")
         XCTAssertEqual(rowActions("actions").count, 2)
         XCTAssertTrue(app.buttons[id].exists)
-        XCTAssertLessThan(app.staticTexts["Original entry"].frame.minY, app.staticTexts["Recent entry"].frame.minY)
+        XCTAssertLessThan(originalRow.frame.minY, recentRow.frame.minY)
 
-        let copyID = id.replacingOccurrences(of: "history.actions.", with: "history.copy.")
-        let copyFrame = app.buttons[copyID].frame
-        app.buttons[copyID].tap()
+        XCTAssertFalse(rowActions("copy").firstMatch.exists)
+        let pasteboard = UIPasteboard.general
+        let beforeCopy = pasteboard.changeCount
+        originalRow.tap()
+        XCTAssertGreaterThan(pasteboard.changeCount, beforeCopy)
+        XCTAssertFalse(app.navigationBars["Details"].exists)
         XCTAssertFalse(app.staticTexts["Copied"].exists)
-        XCTAssertEqual(app.buttons[copyID].frame, copyFrame)
+        XCTAssertLessThanOrEqual(originalRow.frame.height, 50)
+
+        let beforeLongPress = pasteboard.changeCount
+        originalRow.press(forDuration: 0.8)
+        XCTAssertTrue(app.navigationBars["Details"].waitForExistence(timeout: 3))
+        XCTAssertEqual(pasteboard.changeCount, beforeLongPress)
+        app.buttons["Done"].tap()
 
         app.buttons[id].tap()
-        app.buttons["Preview"].tap()
+        app.buttons["Details"].tap()
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 3))
         app.buttons["Done"].tap()
 
@@ -312,14 +348,14 @@ final class HistoryUITests: XCTestCase {
 
         app.buttons[id].tap()
         app.buttons["Delete"].tap()
-        let confirmation = app.alerts["Delete clipboard item?"]
+        let confirmation = app.buttons["phone.toast.confirm"]
         XCTAssertTrue(confirmation.waitForExistence(timeout: 3))
-        confirmation.buttons["Cancel"].tap()
+        app.buttons["phone.toast.cancel"].tap()
         XCTAssertTrue(app.buttons[id].exists)
 
         app.buttons[id].tap()
         app.buttons["Delete"].tap()
-        confirmation.buttons["Delete"].tap()
+        confirmation.tap()
         XCTAssertFalse(app.buttons[id].exists)
         XCTAssertEqual(rowActions("actions").count, 1)
 
@@ -357,15 +393,15 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.switches["Lock history"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.switches["Save clipboard while app is open"].exists)
         tabs.buttons["History"].tap()
-        let search = app.searchFields.firstMatch
+        let search = app.textFields["history.search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
-        search.typeText("tangerine")
+        search.typeText("tangerine\n")
         let actions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.actions.'"))
         XCTAssertTrue(actions.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(actions.count, 1)
         actions.firstMatch.tap()
-        app.buttons["Preview"].tap()
+        app.buttons["Details"].tap()
         let burn = app.switches["Delete after copying"]
         XCTAssertTrue(burn.waitForExistence(timeout: 5))
         burn.switches.firstMatch.tap()
@@ -379,7 +415,7 @@ final class HistoryUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--history-ui-qa", "--fixture-history", "-AppleLanguages", "(zh-Hans)", "-setupGuide.dismissed", "YES", "-ui.language", "zh-Hans"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["项目会议纪要 · 周三确认交付时间"].waitForExistence(timeout: 5))
+        XCTAssertTrue(clipboardRows(in: app, startingWith: "项目会议纪要 · 周三确认交付时间").firstMatch.waitForExistence(timeout: 5))
         for (tab, name) in [(0, "history"), (1, "devices"), (2, "settings")] {
             if tab > 0 { app.tabBars.buttons.element(boundBy: tab).tap() }
             let attachment = XCTAttachment(screenshot: app.screenshot())
@@ -404,11 +440,11 @@ final class HistoryUITests: XCTestCase {
         app.buttons["Select"].tap()
         rows.firstMatch.tap()
         app.buttons["Delete"].tap()
-        let confirm = app.alerts["Delete clipboard item?"]
-        confirm.buttons["Cancel"].tap()
+        let confirm = app.buttons["phone.toast.confirm"]
+        app.buttons["phone.toast.cancel"].tap()
         XCTAssertEqual(rows.count, 1)
         app.buttons["Delete"].tap()
-        confirm.buttons["Delete"].tap()
+        confirm.tap()
         XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 5))
     }
 

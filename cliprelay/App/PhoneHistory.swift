@@ -13,14 +13,13 @@ struct PhoneHistory: View {
     @State private var pinned = false
     @State private var selecting = false
     @State private var checked: Set<String> = []
-    @State private var deleting: Set<String> = []
     @State private var draft = ""
     @FocusState private var writing: Bool
+    @FocusState private var editingSearch: Bool
     @State private var importing = false
     @State private var detail: Summary?
     @State private var shareURL: URL?
     @State private var filters = false
-    @State private var sendError: (id: String, message: String)?
     @AppStorage("phone.maskSensitive", store: ClipRelayPreferences.defaults) private var sensitive = true
     @AppStorage("phone.maskCodes", store: ClipRelayPreferences.defaults) private var codes = false
     @AppStorage("phone.foregroundCapture", store: ClipRelayPreferences.defaults) private var capture = false
@@ -39,39 +38,34 @@ struct PhoneHistory: View {
             if !selecting {
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
-                        HStack {
+                        HStack(spacing: 6) {
                             Image(systemName: "square.and.pencil").foregroundStyle(.indigo)
+                                .accessibilityHidden(true)
                             TextField("New text", text: $draft)
                                 .focused($writing).onSubmit(add)
                             Button { add() } label: {
-                                Image(systemName: "plus.circle.fill").font(.title2)
+                                Image(systemName: "plus.circle.fill").font(.title3)
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
                             }.accessibilityLabel("Add item").disabled(draft.isEmpty).buttonStyle(.borderless)
-                        }
-                        Divider()
-                        HStack {
                             Button {
                                 Task { await model.capturePhoneClipboard(manually: true) }
                             } label: {
-                                Label {
-                                    Text("Paste")
-                                } icon: {
-                                    Image(systemName: "clipboard").foregroundStyle(.white)
-                                }
-                            }.buttonStyle(.borderedProminent).controlSize(.small).buttonBorderShape(.capsule)
-                            Spacer()
-                            Button { importing = true } label: { Label("Import file", systemImage: "folder") }.buttonStyle(.borderless)
-                        }.font(.subheadline)
+                                Image(systemName: "clipboard").frame(width: 44, height: 44).contentShape(Rectangle())
+                            }.accessibilityLabel("Paste").buttonStyle(.borderless)
+                            Button { importing = true } label: {
+                                Image(systemName: "folder").frame(width: 44, height: 44).contentShape(Rectangle())
+                            }.accessibilityLabel("Import file").buttonStyle(.borderless)
+                        }
                         if !capture {
                             Button("Enable automatic saving") {
                                 ClipRelayPreferences.setPhoneCapture(true, version: UIPasteboard.general.changeCount)
                                 model.notice = ClipRelayPreferences.localized("Copy something new, then return to ClipRelay.")
                             }.font(.footnote).buttonStyle(.borderless)
                         }
-                    }.padding(.vertical, 5)
+                    }
                 }
             }
             Section {
-                PhoneInlineNotice(message: $model.notice)
                 if searching {
                     ProgressView("Searching…")
                 } else if visible.isEmpty {
@@ -90,9 +84,31 @@ struct PhoneHistory: View {
             }
         }
         .navigationTitle("History")
-        .searchable(text: $query, prompt: "Search history…")
+        .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.immediately)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 8) {
+                    Text("History").font(.headline).lineLimit(1).fixedSize()
+                        .accessibilityAddTraits(.isHeader)
+                    HStack(spacing: 4) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        TextField("Search", text: $query)
+                            .focused($editingSearch).submitLabel(.search)
+                            .onSubmit { editingSearch = false }
+                            .accessibilityIdentifier("history.search")
+                        if !query.isEmpty {
+                            Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                                .accessibilityLabel("Clear").buttonStyle(.plain)
+                        }
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                    .frame(idealWidth: 140, maxWidth: 168)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { filters = true } label: {
                     Image(systemName: pinned || !kinds.isEmpty || !sources.isEmpty ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
@@ -109,7 +125,7 @@ struct PhoneHistory: View {
                         model.operation { try model.library?.setPinned(eligible) }
                         if model.notice.isEmpty { checked.removeAll(); selecting = false }
                     }
-                    Button("Delete", role: .destructive) { deleting = eligible }
+                    Button("Delete", role: .destructive) { confirmDeletion(eligible) }
                 }.disabled(eligible.isEmpty).padding().background(.bar)
             }
         }
@@ -153,75 +169,75 @@ struct PhoneHistory: View {
                 }.navigationTitle("Filter").toolbar { Button("Done") { filters = false } }
             }.presentationDetents([.medium, .large])
         }
-        .sheet(item: $detail) { item in PhoneDetail(model: model, original: item) }
+        .sheet(item: $detail, onDismiss: {
+            if model.phoneToast?.action != nil { model.clearPhoneToast() }
+        }) { item in PhoneDetail(model: model, original: item).phoneToasts(model) }
         .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) {
             if let shareURL { PhoneShare(url: shareURL, removeAfterSharing: true) }
-        }
-        .alert(deleting.count == 1 ? Text("Delete clipboard item?") : Text("Confirm deletion of \(deleting.count) items"),
-               isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } }), presenting: deleting) { ids in
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) {
-                model.operation { try model.library?.deleteClips(ids) }
-                checked.subtract(ids)
-            }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             do {
                 var errors: [String] = []
+                var saved: [String] = []
                 let urls = try result.get()
                 for url in urls {
-                    do { try model.save([fileClip(url)]) } catch { errors.append(url.lastPathComponent + " · " + ClipRelayPreferences.localized(error.localizedDescription)) }
+                    do { saved.append(contentsOf: try model.save([fileClip(url)])) }
+                    catch { errors.append(url.lastPathComponent + " · " + ClipRelayPreferences.localized(error.localizedDescription)) }
                 }
-                finishImport(urls.count, errors)
+                model.reload()
+                let status = String(format: ClipRelayPreferences.localized("Saved %lld items"), saved.count)
+                model.showPhoneToast(([status] + errors).joined(separator: "\n"), clipID: saved.last)
             } catch { if (error as NSError).code != NSUserCancelledError { model.notice = error.localizedDescription } }
         }
     }
 
     private func record(_ row: Summary) -> some View {
         let masked = MacHistoryPrivacy.isMasked(row.name, sensitive: sensitive, codes: codes, forDetail: false)
-        let deliveries = model.deliveryStates(for: row.id).values
-        let state: DeliveryState? = deliveries.contains(.pending) ? .pending : deliveries.contains(.relayed) ? .relayed : deliveries.first
+        let title = masked ? "••••••" : row.name.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let label = HStack(spacing: 7) {
+            if selecting { Image(systemName: checked.contains(row.id) ? "checkmark.circle.fill" : "circle").accessibilityHidden(true) }
+            PhoneTile(row: row, library: model.library)
+            Text(verbatim: title).lineLimit(1).truncationMode(.tail)
+                .foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 5) {
+                if row.burn { Image(systemName: "flame").accessibilityLabel("Delete after copying") }
+                if row.pinned { Image(systemName: "pin.fill").accessibilityLabel("Pinned") }
+                ClipSourceDeviceIcon(device: row.sourceDevice)
+            }.font(.caption).foregroundStyle(.secondary).fixedSize()
+        }.frame(minHeight: 44).contentShape(Rectangle())
+
         return HStack(spacing: 0) {
-            Button {
-                if selecting {
+            if selecting {
+                Button {
                     if checked.contains(row.id) { checked.remove(row.id) } else { checked.insert(row.id) }
-                } else { detail = row }
-            } label: {
-                HStack(spacing: 11) {
-                    if selecting { Image(systemName: checked.contains(row.id) ? "checkmark.circle.fill" : "circle") }
-                    PhoneTile(row: row, library: model.library)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(masked ? "••••••" : row.name).lineLimit(2).foregroundStyle(.primary)
-                        HStack(spacing: 4) {
-                            if row.burn { Image(systemName: "flame").accessibilityLabel("Delete after copying") }
-                            if row.pinned { Image(systemName: "pin.fill").accessibilityLabel("Pinned") }
-                            Text(device(row).isEmpty ? ClipRelayPreferences.localized("This iPhone") : row.source)
-                            if let date = row.macDisplayDate { Text("·"); Text(date, style: .relative) }
-                        }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        if let sendError, sendError.id == row.id {
-                            Text(sendError.message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        } else if let state {
-                            Text(state.phoneTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                .accessibilityIdentifier("history.delivery.\(row.id)")
+                } label: { label }
+                .disabled(row.fromHub).buttonStyle(.plain)
+                .accessibilityIdentifier("history.row.\(row.id)")
+                .accessibilityAddTraits(checked.contains(row.id) ? .isSelected : [])
+            } else {
+                label
+                    .gesture(LongPressGesture().onEnded { _ in detail = row }
+                        .exclusively(before: TapGesture().onEnded { model.copy(row) }))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { model.copy(row) }
+                    .accessibilityAction(named: Text("Details")) { detail = row }
+                    .accessibilityIdentifier("history.row.\(row.id)")
+                Menu {
+                    Button("Details", systemImage: "info.circle") { detail = row }
+                    if !row.fromHub {
+                        Menu("Send to devices", systemImage: "paperplane") { PhoneSend(model: model, row: row) }
+                            .disabled(model.peers.isEmpty || ClipRelayPreferences.paused)
+                        let states = model.deliveryStates(for: row.id)
+                        let pending = model.peers.filter { states[$0.id] == .pending }
+                        if !pending.isEmpty {
+                            Menu("Cancel delivery", systemImage: "xmark.circle") {
+                                ForEach(pending) { peer in
+                                    Button(peer.name) { model.cancelDelivery(row.id, to: peer) }
+                                }
+                            }
                         }
                     }
-                    Spacer(minLength: 0)
-                }.contentShape(Rectangle())
-            }.disabled(selecting && row.fromHub).buttonStyle(.plain)
-                .accessibilityIdentifier("history.row.\(row.id)")
-                .accessibilityAddTraits(selecting && checked.contains(row.id) ? .isSelected : [])
-            if !selecting {
-                Button { model.copy(row) } label: { Image(systemName: "doc.on.doc").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
-                    .accessibilityLabel("Copy").accessibilityIdentifier("history.copy.\(row.id)")
-                Menu {
-                    PhoneSend(model: model, row: row) { message in
-                        sendError = message.map { (row.id, $0) }
-                    }
-                } label: { Image(systemName: "paperplane").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
-                    .disabled(model.peers.isEmpty || row.fromHub || ClipRelayPreferences.paused)
-                    .accessibilityLabel("Send to devices").accessibilityIdentifier("history.send.\(row.id)")
-                Menu {
-                    Button("Preview") { detail = row }
                     Button("Share item") {
                         Task {
                             do {
@@ -232,21 +248,26 @@ struct PhoneHistory: View {
                     }
                     if !row.fromHub {
                         Button(row.pinned ? "Unpin" : "Pin") { model.operation { try model.library?.pin(row.id) } }
-                        Button("Delete", role: .destructive) { deleting = [row.id] }
+                        Button("Delete", role: .destructive) { confirmDeletion([row.id]) }
                     }
                 } label: { Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
                     .accessibilityLabel("Item actions").accessibilityIdentifier("history.actions.\(row.id)")
             }
-        }.buttonStyle(.borderless).padding(.vertical, 3)
+        }.buttonStyle(.borderless)
+            .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 6))
     }
 
     private func add() {
         guard !draft.isEmpty else { return }
         model.operation { try model.save([.text(draft)]); draft = ""; writing = false }
     }
-    private func finishImport(_ count: Int, _ errors: [String]) {
-        model.reload()
-        model.notice = ([String(format: ClipRelayPreferences.localized("Saved %lld items"), count-errors.count)] + errors).joined(separator: "\n")
+    private func confirmDeletion(_ ids: Set<String>) {
+        let title = ids.count == 1 ? ClipRelayPreferences.localized("Delete clipboard item?") :
+            String(localized: "Confirm deletion of \(ids.count) items", locale: Locale(identifier: ClipRelayPreferences.resolvedLanguage))
+        model.confirmOnPhone(title, button: "Delete", destructive: true) {
+            model.operation { try model.library?.deleteClips(ids) }
+            if model.notice.isEmpty { checked.subtract(ids) }
+        }
     }
 }
 
@@ -261,8 +282,9 @@ private struct PhoneTile: View {
             } else {
                 Image(systemName: row.macKind.symbol).foregroundStyle(row.macKind.color)
             }
-        }.frame(width: 36, height: 40).background(row.macKind.color.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
-        .clipShape(RoundedRectangle(cornerRadius: 9)).accessibilityHidden(true)
+        }.font(.subheadline).frame(width: 28, height: 28)
+        .background(row.macKind.color.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
+        .clipShape(RoundedRectangle(cornerRadius: 7)).accessibilityHidden(true)
         .task(id: row.id) {
             guard row.kind == "Image", let library else { return }
             let value = await ClipAttachment.load(row.id, from: library)
@@ -274,7 +296,6 @@ private struct PhoneTile: View {
 private struct PhoneSend: View {
     @ObservedObject var model: Model
     let row: Summary
-    let onResult: (String?) -> Void
     var body: some View {
         ForEach(model.peers) { peer in
             Button(peer.name) { send(to: peer) }
@@ -285,13 +306,14 @@ private struct PhoneSend: View {
     }
 
     private func send(to peer: Peer?) {
-        onResult(nil)
         Task {
             var feedback: String?
             await model.sendStoredClip(row.id, to: peer) { feedback = $0 }
             let recipients = peer.map { [$0] } ?? model.peers
             let states = model.deliveryStates(for: row.id)
-            if recipients.isEmpty || recipients.contains(where: { states[$0.id] == nil }) { onResult(feedback) }
+            if let feedback, recipients.isEmpty || recipients.contains(where: { states[$0.id] == nil }) {
+                model.notice = feedback
+            }
         }
     }
 }
@@ -320,8 +342,6 @@ private struct PhoneDetail: View {
     @State private var clip: Clip?
     @State private var file: URL?
     @State private var previewImage: CGImage?
-    @State private var confirmDeletion = false
-    @State private var sendError: String?
     @Environment(\.dismiss) private var dismiss
     @AppStorage("phone.maskCodes", store: ClipRelayPreferences.defaults) private var codes = false
     var body: some View {
@@ -341,7 +361,12 @@ private struct PhoneDetail: View {
                         } else if let image = previewImage {
                             Image(decorative: image, scale: 1).resizable().scaledToFit().accessibilityLabel("Image")
                         } else { Label(row.name, systemImage: row.macKind.symbol) }
-                        LabeledContent("Source", value: row.source == "Local" ? ClipRelayPreferences.localized("This iPhone") : row.source)
+                        LabeledContent("Source") {
+                            HStack(spacing: 5) {
+                                ClipSourceDeviceIcon(device: row.sourceDevice)
+                                Text(row.source == "Local" ? ClipRelayPreferences.localized("This device") : row.source)
+                            }
+                        }
                         LabeledContent("Format", value: row.macFormat)
                         LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: Int64(clip.bytes.count), countStyle: .file))
                         if let date = row.date { LabeledContent("Date", value: date.formatted()) }
@@ -349,7 +374,6 @@ private struct PhoneDetail: View {
                     }
                     Section {
                         Button("Copy") { if model.copy(row), row.burn { dismiss() } }.accessibilityIdentifier("history.detail.copy")
-                        PhoneInlineNotice(message: $model.notice)
                         Button("Export file") {
                             Task {
                                 do {
@@ -368,34 +392,14 @@ private struct PhoneDetail: View {
                             }
                         }
                     }
-                    if !row.fromHub && !model.peers.isEmpty {
-                        Section("Send to devices") {
-                            Menu("Send to devices") { PhoneSend(model: model, row: row) { sendError = $0 } }
-                                .disabled(ClipRelayPreferences.paused)
-                            if let sendError { Text(sendError).font(.footnote).foregroundStyle(.secondary) }
-                            let states = model.deliveryStates(for: row.id)
-                            ForEach(model.peers) { peer in
-                                let state = states[peer.id]
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text(peer.name)
-                                        Text(state?.phoneTitle ?? "Not sent").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    if state == .pending { Button("Cancel") { model.cancelDelivery(row.id, to: peer) } }
-                                }
+                    if !row.fromHub {
+                        Button("Delete", role: .destructive) {
+                            model.confirmOnPhone(ClipRelayPreferences.localized("Delete clipboard item?"),
+                                                 button: "Delete", destructive: true) {
+                                model.operation { try model.library?.delete(row.id) }
+                                if model.notice.isEmpty { dismiss() }
                             }
                         }
-                    }
-                    if !row.fromHub {
-                        Button("Delete", role: .destructive) { confirmDeletion = true }
-                            .alert("Delete clipboard item?", isPresented: $confirmDeletion) {
-                                Button("Cancel", role: .cancel) {}
-                                Button("Delete", role: .destructive) {
-                                    model.operation { try model.library?.delete(row.id) }
-                                    if model.notice.isEmpty { dismiss() }
-                                }
-                            }
                     }
                 } else { ProgressView() }
             }

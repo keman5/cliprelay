@@ -40,6 +40,21 @@ enum MacClipKind: String, CaseIterable, Identifiable {
     }
 }
 
+struct ClipSourceDeviceIcon: View {
+    let device: SourceDevice?
+
+    var body: some View {
+        if let device {
+            Image(systemName: device.symbol)
+                .accessibilityLabel(Text(verbatim: device.title))
+                .accessibilityIdentifier("history.sourceDevice.\(device.rawValue)")
+                #if os(macOS)
+                .help(device.title)
+                #endif
+        }
+    }
+}
+
 extension Summary {
     var macKind: MacClipKind {
         if kind == "Image" { return .image }

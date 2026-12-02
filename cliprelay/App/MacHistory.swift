@@ -31,6 +31,61 @@ struct MacHistorySearch: Equatable {
     var revision = 0
 }
 
+enum MacHistorySource: Hashable {
+    case thisMac
+    case peer(String, SourceDevice?)
+    case imported(SourceDevice)
+
+    var title: String {
+        switch self {
+        case .thisMac: Host.current().localizedName ?? ClipRelayPreferences.localized("This Mac")
+        case .peer(let name, _): name
+        case .imported(let device): device.title
+        }
+    }
+
+    var device: SourceDevice? {
+        switch self {
+        case .thisMac: SourceDevice.current
+        case .peer(_, let device): device
+        case .imported(let device): device
+        }
+    }
+
+    func application(for row: Summary) -> String? {
+        if case .peer = self { return nil }
+        return row.source == "Local" ? nil : row.source
+    }
+}
+
+struct MacHistorySources {
+    private let pairedNames: Set<String>
+    private let reportedDevices: [String: Set<SourceDevice>]
+
+    init(rows: [Summary], peers: [Peer]) {
+        let pairedNames = Set(peers.map(\.name))
+        self.pairedNames = pairedNames
+        var reported: [String: Set<SourceDevice>] = [:]
+        for row in rows where !row.fromHub && (row.received ?? pairedNames.contains(row.source)) {
+            if let device = row.sourceDevice { reported[row.source, default: []].insert(device) }
+        }
+        reportedDevices = reported
+    }
+
+    func source(for row: Summary) -> MacHistorySource {
+        if row.received ?? pairedNames.contains(row.source) {
+            if let device = row.sourceDevice { return .peer(row.source, device) }
+            if row.fromHub { return .peer(row.source, nil) }
+            if let reported = reportedDevices[row.source] {
+                return .peer(row.source, reported.count == 1 ? reported.first : nil)
+            }
+            return .peer(row.source, nil)
+        }
+        if let device = row.sourceDevice, device != SourceDevice.current { return .imported(device) }
+        return .thisMac
+    }
+}
+
 struct MacHistory: View {
     @ObservedObject var model: Model
     @Environment(\.colorScheme) private var scheme
@@ -42,7 +97,7 @@ struct MacHistory: View {
     @State private var search = MacHistorySearch()
     @State private var kinds: Set<MacClipKind> = []
     @State private var pinnedOnly = false
-    @State private var sources: Set<Source> = []
+    @State private var sources: Set<MacHistorySource> = []
     @State private var selection: String?
     @State private var batch = false
     @State private var checked: Set<String> = []
@@ -50,43 +105,29 @@ struct MacHistory: View {
     @State private var deletionIDs: Set<String> = []
     @State private var filter: Filter?
 
-    private enum Source: Hashable {
-        case thisMac, peer(String)
-
-        var title: String {
-            switch self {
-            case .thisMac: Host.current().localizedName ?? ClipRelayPreferences.localized("This Mac")
-            case .peer(let name): name
-            }
-        }
-    }
     private enum Field { case search, list }
     private enum Filter { case kind, source }
     private var palette: MacPalette { MacPalette(scheme) }
     private var all: [Summary] { history.rows }
     private var query: String { search.query }
-    private var rows: [Summary] {
+    private func rows(using origins: MacHistorySources) -> [Summary] {
         let found = matches?.request.query == query ? matches?.rows ?? [] : []
         return (query.isEmpty ? all : found).filter {
-            matchesKind($0) && matchesSource($0)
+            matchesKind($0) && (sources.isEmpty || sources.contains(origins.source(for: $0)))
         }
     }
     private func matchesKind(_ row: Summary) -> Bool {
         (kinds.isEmpty || kinds.contains(row.macKind)) && (!pinnedOnly || row.pinned)
     }
-    private func matchesSource(_ row: Summary) -> Bool { sources.isEmpty || sources.contains(source(for: row)) }
-    private func source(for row: Summary) -> Source {
-        let received = row.received ?? model.peers.contains { $0.name == row.source }
-        return received ? .peer(row.source) : .thisMac
-    }
     var body: some View {
-        let visible = rows
+        let origins = MacHistorySources(rows: all, peers: model.peers)
+        let visible = rows(using: origins)
         let selected = visible.first { $0.id == selection } ?? visible.first
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                toolbar
+                toolbar(origins)
                 Divider()
-                if batch { batchBar }
+                if batch { batchBar(visible) }
                 historyList(visible, selected: selected)
                     .macClipboardToast(model.macClipboardToast)
                 Divider()
@@ -96,8 +137,7 @@ struct MacHistory: View {
             Divider()
             Group {
                 if let selected {
-                    MacClipDetail(model: model, row: selected, sourceName: source(for: selected).title,
-                                  sourceApplication: source(for: selected) == .thisMac && selected.source != "Local" ? selected.source : nil,
+                    MacClipDetail(model: model, row: selected, source: origins.source(for: selected), showsCopy: false,
                                   deleteShortcutEnabled: !batch && filter == nil && focused != .search)
                         .id(selected.id)
                 } else {
@@ -121,7 +161,7 @@ struct MacHistory: View {
         }
     }
 
-    private var toolbar: some View {
+    private func toolbar(_ origins: MacHistorySources) -> some View {
         HStack(spacing: 7) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundStyle(palette.muted)
@@ -151,9 +191,9 @@ struct MacHistory: View {
             .help("Batch manage")
             .accessibilityLabel("Batch manage")
             filterButton(.kind, title: "Filter by type", symbol: "square.grid.2x2",
-                         active: !kinds.isEmpty || pinnedOnly)
+                         active: !kinds.isEmpty || pinnedOnly, origins: origins)
             filterButton(.source, title: "Filter by source", symbol: "laptopcomputer.and.iphone",
-                         active: !sources.isEmpty)
+                         active: !sources.isEmpty, origins: origins)
             if pinnedOnly || !kinds.isEmpty || !sources.isEmpty {
                 Button(action: clearFilters) { Image(systemName: "xmark.circle") }
                     .buttonStyle(.plain).help("Clear all filters").accessibilityLabel("Clear all filters")
@@ -166,7 +206,8 @@ struct MacHistory: View {
         .padding(.vertical, 10)
     }
 
-    private func filterButton(_ target: Filter, title: String, symbol: String, active: Bool) -> some View {
+    private func filterButton(_ target: Filter, title: String, symbol: String, active: Bool,
+                              origins: MacHistorySources) -> some View {
         Button {
             filter = filter == target ? nil : target
         } label: {
@@ -183,11 +224,11 @@ struct MacHistory: View {
         .help(Text(LocalizedStringKey(title)))
         .accessibilityLabel(Text(LocalizedStringKey(title)))
         .popover(isPresented: Binding(get: { filter == target }, set: { if !$0 && filter == target { filter = nil } }), arrowEdge: .bottom) {
-            filterPanel(target, title: title)
+            filterPanel(target, title: title, origins: origins)
         }
     }
 
-    private func filterPanel(_ target: Filter, title: String) -> some View {
+    private func filterPanel(_ target: Filter, title: String, origins: MacHistorySources) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(LocalizedStringKey(title)).font(.headline)
@@ -209,9 +250,11 @@ struct MacHistory: View {
                             }
                         }.toggleStyle(.checkbox)
                     } else {
-                        let availableSources = Set(all.map(source(for:)))
-                        ForEach(availableSources.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }, id: \.self) { source in
-                            filterOption(source.title, symbol: "laptopcomputer", value: source, picks: $sources)
+                        let available = Set(all.map(origins.source(for:)))
+                        let confirmed = Set(all.filter { $0.sourceDevice != nil }.map(origins.source(for:)))
+                        ForEach(available.sorted(by: sourceOrder), id: \.self) { source in
+                            filterOption(source.title, symbol: confirmed.contains(source) ? source.device?.symbol : nil,
+                                         value: source, picks: $sources)
                         }
                     }
                 }
@@ -223,13 +266,19 @@ struct MacHistory: View {
         .onExitCommand { filter = nil }
     }
 
-    private func filterOption<Value: Hashable>(_ title: String, symbol: String, value: Value,
+    private func sourceOrder(_ first: MacHistorySource, _ second: MacHistorySource) -> Bool {
+        let order = first.title.localizedStandardCompare(second.title)
+        if order != .orderedSame { return order == .orderedAscending }
+        return (first.device?.rawValue ?? "") < (second.device?.rawValue ?? "")
+    }
+
+    private func filterOption<Value: Hashable>(_ title: String, symbol: String?, value: Value,
                                                 picks: Binding<Set<Value>>) -> some View {
         Toggle(isOn: Binding(get: { picks.wrappedValue.contains(value) }, set: { selected in
             if selected { picks.wrappedValue.insert(value) } else { picks.wrappedValue.remove(value) }
         })) {
             HStack {
-                Image(systemName: symbol).frame(width: 16)
+                if let symbol { Image(systemName: symbol).frame(width: 16) }
                 Text(title).lineLimit(1)
             }
         }
@@ -250,7 +299,9 @@ struct MacHistory: View {
                     }
                     ForEach(visible) { row in
                         let isSelected = selected?.id == row.id
-                        Button { activate(row) } label: { rowLabel(row, selected: isSelected) }
+                        Button { activate(row) } label: {
+                            rowLabel(row, selected: isSelected)
+                        }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("mac.history.row.\(row.id)")
                             .macFeedbackTarget("history.row.\(row.id)")
@@ -289,11 +340,11 @@ struct MacHistory: View {
                 Text(masked ? "••••••••" : row.name)
                     .font(.system(size: 13, design: row.macKind == .code ? .monospaced : .default))
                     .foregroundStyle(palette.text).lineLimit(1)
-                if let date = row.macDisplayDate {
-                    Text(date, format: .dateTime.hour().minute())
-                        .font(.system(size: 11)).foregroundStyle(palette.secondary)
-                        .lineLimit(1)
+                HStack(spacing: 5) {
+                    ClipSourceDeviceIcon(device: row.sourceDevice)
+                    if let date = row.macDisplayDate { Text(date, format: .dateTime.hour().minute()) }
                 }
+                .font(.system(size: 11)).foregroundStyle(palette.secondary).lineLimit(1)
             }
             Spacer(minLength: 2)
             MacClipStatus(row: row)
@@ -309,7 +360,7 @@ struct MacHistory: View {
         }
     }
 
-    private var batchBar: some View {
+    private func batchBar(_ rows: [Summary]) -> some View {
         let visibleSelection = checked.intersection(rows.map(\.id))
         return HStack(spacing: 8) {
             Text("\(visibleSelection.count) selected").foregroundStyle(palette.secondary)
@@ -366,7 +417,10 @@ struct MacHistory: View {
     private func reload(_ latest: [Summary]) {
         history.update(latest)
         checked.formIntersection(Set(latest.map(\.id)))
-        sources.formIntersection(Set(latest.map(source(for:))))
+        if !sources.isEmpty {
+            let origins = MacHistorySources(rows: latest, peers: model.peers)
+            sources.formIntersection(Set(latest.map(origins.source(for:))))
+        }
         search.revision += 1
     }
 
@@ -635,20 +689,17 @@ struct MacSendClip: View {
 struct MacClipDetail: View {
     @ObservedObject var model: Model
     let row: Summary
-    let sourceName: String
-    let sourceApplication: String?
+    let source: MacHistorySource
     let showsCopy: Bool
     let deleteShortcutEnabled: Bool
     let copy: (() -> Void)?
 
-    init(model: Model, row: Summary, sourceName: String? = nil, sourceApplication: String? = nil,
+    init(model: Model, row: Summary, source: MacHistorySource? = nil, showsCopy: Bool = true,
          deleteShortcutEnabled: Bool = true, copy: (() -> Void)? = nil) {
         self.model = model
         self.row = row
-        let remote = row.received ?? model.peers.contains { $0.name == row.source }
-        self.sourceName = sourceName ?? (remote ? row.source : Host.current().localizedName ?? ClipRelayPreferences.localized("This Mac"))
-        self.sourceApplication = sourceApplication ?? (!remote && row.source != "Local" ? row.source : nil)
-        self.showsCopy = sourceName == nil
+        self.source = source ?? MacHistorySources(rows: model.macHistoryRows, peers: model.peers).source(for: row)
+        self.showsCopy = showsCopy
         self.deleteShortcutEnabled = deleteShortcutEnabled
         self.copy = copy
     }
@@ -677,8 +728,8 @@ struct MacClipDetail: View {
                     }
                     contentPreview
                     VStack(spacing: 0) {
-                        metadata("Source device", sourceName)
-                        if let sourceApplication { metadata("Source application", sourceApplication) }
+                        metadata("Source device", source.title, showsDevice: true)
+                        if let application = source.application(for: row) { metadata("Source application", application) }
                         if let date = row.date { metadata("Time", date.formatted(date: .abbreviated, time: .shortened)) }
                         if let date = row.lastCopied { metadata("Last copied", date.formatted(date: .abbreviated, time: .shortened)) }
                         if let clip {
@@ -797,11 +848,14 @@ struct MacClipDetail: View {
         .background(palette.raised, in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private func metadata(_ label: String, _ value: String) -> some View {
+    private func metadata(_ label: String, _ value: String, showsDevice: Bool = false) -> some View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text(LocalizedStringKey(label)).foregroundStyle(palette.secondary).fixedSize()
                 Spacer()
+                if showsDevice {
+                    ClipSourceDeviceIcon(device: row.sourceDevice).foregroundStyle(palette.secondary)
+                }
                 Text(value).multilineTextAlignment(.trailing).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }

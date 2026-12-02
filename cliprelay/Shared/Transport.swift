@@ -45,7 +45,7 @@ final class Exchange {
         let id: UUID
         let wire: Data
     }
-    var didReceive: ((String) -> Void)?
+    var didReceive: ((String, String) -> Void)?
     var didSend: ((String) -> Void)?
     var listenerChanged: (@MainActor (NWError?) -> Void)?
     var didUpdateDelivery: (() -> Void)?
@@ -511,7 +511,7 @@ final class Exchange {
     private func save(_ data: Data, from peer: Peer) throws -> Clip {
         let clip=try Codec.read(Clip.self,data)
         try library.save(clip,source:peer.name,received:true)
-        didReceive?("LAN")
+        didReceive?("LAN", clip.id.uuidString)
         return clip
     }
     private func saveRelayed(_ clip: Clip, wire: Data, from peer: Peer, route: String) throws {
@@ -522,7 +522,7 @@ final class Exchange {
             terminalReceipt = (receipt, peer, reply)
         }
         try library.save(clip, source: peer.name, received: true, terminalReceipt: terminalReceipt)
-        didReceive?(route)
+        didReceive?(route, clip.id.uuidString)
     }
     private func receiveTerminalReceipt(_ envelope: Envelope, peers: [Peer], expectedID: UUID? = nil) throws -> (id: UUID, peer: Peer)? {
         guard envelope.ciphertext.count < 4096,
@@ -647,6 +647,7 @@ final class Exchange {
     }
     func queue(_ clip:Clip) throws {
         try library.save(clip,source:"Local")
+        let clip = try library.clip(clip.id.uuidString)
         for peer in try library.peers() {
             if try library.pending(clip.id.uuidString,peer:peer) == nil {
                 try library.queue(clip.id.uuidString, peer: peer, wire: clip.sealForDelivery(from: me, to: peer))

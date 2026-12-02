@@ -34,15 +34,12 @@ struct Home: View {
     @AppStorage("relay.enabled", store: ClipRelayPreferences.defaults) private var enabled = false
     @State private var credential = ""
     @AppStorage("phone.lastUpdateCheck") private var lastCheck = 0.0
-    @State private var confirmCredentialRemoval = false
 
     var body: some View {
         Group {
             if locked && !unlocked {
                 ContentUnavailableView {
                     Label("Clipboard history locked", systemImage: "lock.shield")
-                } description: {
-                    if !model.notice.isEmpty { Text(model.notice) }
                 } actions: {
                     Button("Unlock history") {
                         Task { @MainActor in
@@ -60,29 +57,43 @@ struct Home: View {
             } else {
                 workspace
                     .onAppear { if !guideDismissed { showingGuide = true } }
-                    .sheet(isPresented: $showingGuide, onDismiss: { guideDismissed = true }) {
-                        SetupGuide(model: model, theme: $theme)
+                    .sheet(isPresented: $showingGuide, onDismiss: {
+                        guideDismissed = true
+                        if model.phoneToast?.action != nil { model.clearPhoneToast() }
+                    }) {
+                        SetupGuide(model: model, theme: $theme).phoneToasts(model)
                     }
             }
         }
+        .phoneToasts(model)
         .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { event in
             if locked, let scene = event.object as? UIWindowScene { HistorySnapshotCover.setHidden(false, in: scene) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { event in
             if let scene = event.object as? UIWindowScene { HistorySnapshotCover.setHidden(true, in: scene) }
         }
-        .onAppear { openRequestedHistory() }
+        .onAppear {
+            openRequestedHistory()
+            if model.phoneToast == nil, !model.notice.isEmpty { model.showPhoneToast(model.notice) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: OpenClipHistory.request)) { _ in openRequestedHistory() }
         .tint(.indigo)
         .environment(\.locale, Locale(identifier: language == "system" ? ClipRelayPreferences.match(Locale.preferredLanguages) : language))
         .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
         .onChange(of: language) { _, value in ClipRelayPreferences.language = value }
         .onChange(of: theme) { _, value in ClipRelayPreferences.theme = value }
-        .onChange(of: phase) { _, value in if value == .background { lockGeneration += 1; unlocked = false; model.notice = "" } }
-        .onChange(of: locked) { _, _ in unlocked = false }
-        .onChange(of: tab) { _, _ in model.notice = "" }
-        .onChange(of: model.notice) { _, message in
-            if !message.isEmpty { AccessibilityNotification.Announcement(message).post() }
+        .onChange(of: phase) { _, value in
+            if value == .background {
+                lockGeneration += 1
+                unlocked = false
+                model.notice = ""
+                model.clearPhoneToast()
+            }
+        }
+        .onChange(of: locked) { _, _ in unlocked = false; model.clearPhoneToast() }
+        .onChange(of: tab) { _, _ in
+            model.notice = ""
+            model.clearPhoneToast()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification, object: UIPasteboard.general)) { _ in
             guard phase == .active, !locked || unlocked else { return }
@@ -118,7 +129,6 @@ struct Home: View {
                     if !model.peers.isEmpty { PhoneConnection(model: model) }
                     PairingSettings(model: model)
                     if model.peers.isEmpty { PhoneConnection(model: model) }
-                    PhoneInlineNotice(message: $model.notice)
                 }
                 .navigationTitle("Devices")
                 .task { model.startNetworking() }
@@ -148,8 +158,9 @@ struct Home: View {
         NavigationLink {
             Form {
                 content()
-                PhoneInlineNotice(message: $model.notice)
-            }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            }
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .onDisappear { if model.phoneToast?.action != nil { model.clearPhoneToast() } }
         } label: {
             Label { Text(title) } icon: { Image(systemName: symbol).foregroundStyle(.indigo) }
         }
@@ -203,11 +214,8 @@ struct Home: View {
                 }
             }
             Button("Remove relay credential",role:.destructive){
-                confirmCredentialRemoval = true
-            }
-            .alert("Remove relay credential?", isPresented: $confirmCredentialRemoval) {
-                Button("Cancel", role: .cancel) {}
-                Button("Remove relay credential", role: .destructive) {
+                model.confirmOnPhone(ClipRelayPreferences.localized("Remove relay credential?"),
+                                     button: "Remove relay credential", destructive: true) {
                     model.operation { try RelayCredential.remove(); enabled = false; credential = "" }
                 }
             }
@@ -228,21 +236,4 @@ struct Home: View {
 
 }
 
-struct PhoneInlineNotice: View {
-    @Binding var message: String
-
-    var body: some View {
-        if !message.isEmpty {
-            HStack {
-                Text(verbatim: message)
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("phone.inlineNotice")
-                Spacer(minLength: 4)
-                Button { message = "" } label: {
-                    Image(systemName: "xmark.circle").frame(minWidth: 44, minHeight: 44)
-                }.buttonStyle(.borderless).accessibilityLabel("Close")
-            }
-        }
-    }
-}
 #endif

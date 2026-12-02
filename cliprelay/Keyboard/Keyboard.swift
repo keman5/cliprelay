@@ -479,7 +479,8 @@ final class Keyboard: UIInputViewController {
             let title = text ?? record.name
             let masked = MacHistoryPrivacy.isMasked(title, sensitive: ClipRelayPreferences.defaults.object(forKey: "phone.maskSensitive") as? Bool ?? true,
                 codes: ClipRelayPreferences.defaults.bool(forKey: "phone.maskCodes"), forDetail: expanded == record.id)
-            let card = itemCard(id: record.id, title: masked ? "••••••" : title, kind: record.kind, select: { $0.select(record) })
+            let card = itemCard(id: record.id, title: masked ? "••••••" : title, kind: record.kind,
+                                device: record.sourceDevice, select: { $0.select(record) })
             let addPhrase: (Keyboard) -> Void = { k in
                 guard let body = try? k.library?.clip(record.id).text else { return }
                 k.startDraft(SavedPhrase(text: body), editing: false)
@@ -565,7 +566,8 @@ final class Keyboard: UIInputViewController {
         do { try body(); expanded = nil; hint = "" } catch { hint = error.localizedDescription }
         render()
     }
-    private func itemCard(id: String, title: String, kind: String? = nil, select: @escaping (Keyboard) -> Void) -> UIStackView {
+    private func itemCard(id: String, title: String, kind: String? = nil, device: SourceDevice? = nil,
+                          select: @escaping (Keyboard) -> Void) -> UIStackView {
         let open = expanded == id
         let label = UILabel()
         label.text = String(title.prefix(open ? 8192 : 500))
@@ -578,6 +580,15 @@ final class Keyboard: UIInputViewController {
         let body = horizontal([caption], gap: 9)
         body.alignment = .center
         body.isUserInteractionEnabled = false
+        if let device {
+            let icon = UIImageView(image: UIImage(systemName: device.symbol))
+            icon.contentMode = .scaleAspectFit
+            icon.tintColor = .secondaryLabel
+            icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
+            icon.heightAnchor.constraint(equalToConstant: 14).isActive = true
+            body.addArrangedSubview(icon)
+            content.accessibilityLabel = [label.text, device.title].compactMap { $0 }.joined(separator: ", ")
+        }
         if (kind == "Image" || kind == "File"), let library {
             let preview = UIImageView(image: UIImage(systemName: kind == "Image" ? "photo" : "doc"))
             preview.contentMode = .scaleAspectFit

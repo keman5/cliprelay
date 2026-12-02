@@ -72,8 +72,10 @@ struct PairingSettings: View {
     @FocusState private var shortCodeFocused: Bool
     @State private var localAddress = ""
     @State private var code = ""
+    #if os(macOS)
     @State private var candidate: Review?
     @State private var pendingRemoval: Peer?
+    #endif
     @State private var scanning = false
     #if os(macOS)
     @AppStorage("clipboard.sendAutomatically") private var sendAutomatically = true
@@ -128,6 +130,7 @@ struct PairingSettings: View {
         }
         .onReceive(clock) { now = $0 }
         .task(id: waiting?.code) { await completeNearbyPairing() }
+        #if os(macOS)
         .alert("Compare fingerprints on both devices", isPresented: Binding(
             get: { candidate != nil },
             set: { if !$0 { candidate = nil } }
@@ -135,11 +138,7 @@ struct PairingSettings: View {
             Button("Trust device") { approve(review) }
             Button("Cancel", role: .cancel) {}
         } message: { review in
-            #if os(macOS)
             Text("在另一台设备上核对以下指纹，再点「信任设备」。\n\(review.peer.name)\n\(review.peer.fingerprint)")
-            #else
-            Text("\(review.peer.name)\n\(review.peer.fingerprint)")
-            #endif
         }
         .alert("Remove paired device?", isPresented: Binding(
             get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }
@@ -147,16 +146,12 @@ struct PairingSettings: View {
             Button("Cancel", role: .cancel) { pendingRemoval = nil }
             Button("Remove device", role: .destructive) {
                 pendingRemoval = nil
-                #if os(macOS)
                 model.macOperation(at: "pairing.remove.\(peer.id)") { try model.library?.unpair(peer) }
-                #else
-                model.operation { try model.library?.unpair(peer) }
-                #endif
             }
         } message: { peer in
             Text(peer.name)
         }
-        #if os(iOS)
+        #else
         .sheet(isPresented: $scanning, onDismiss: reviewScan) {
             Scanner { value in
                 code = value
@@ -349,9 +344,13 @@ struct PairingSettings: View {
                         Section { PhonePeerInfo(model: model, peer: peer) }
                         Section { PeerAddress(model: model, peer: peer) }
                         if direct.contains(peer) {
-                            Button("Remove device", role: .destructive) { pendingRemoval = peer }
+                            Button("Remove device", role: .destructive) {
+                                model.confirmOnPhone(ClipRelayPreferences.localized("Remove paired device?"),
+                                                     message: peer.name, button: "Remove device", destructive: true) {
+                                    model.operation { try model.library?.unpair(peer) }
+                                }
+                            }
                         }
-                        PhoneInlineNotice(message: $model.notice)
                     }.navigationTitle(peer.name).navigationBarTitleDisplayMode(.inline)
                 } label: {
                     Label {
@@ -510,12 +509,11 @@ struct PairingSettings: View {
             } else if value.hasPrefix("CLIPREQ.") {
                 guard let card else { throw RelayFailure.invalid }
                 let request = try PairingRequest.parse(value)
-                candidate = .request(try request.verify(at: me, card: card), value)
+                reviewCandidate(.request(try request.verify(at: me, card: card), value))
             } else {
                 let invitation = try PairingCard.parse(value)
                 try reviewInvitation(invitation, at: me)
             }
-            if candidate != nil && waiting == nil { pairingStatus = nil }
         } catch {
             pairingStatus = "Invalid or expired pairing code"
         }
@@ -525,7 +523,19 @@ struct PairingSettings: View {
         let peer = try Peer.parse(invitation.device)
         guard peer.id != me.peer.id else { throw RelayFailure.invalid }
         pairingStatus = nil
-        candidate = .invitation(peer, invitation, address: address)
+        reviewCandidate(.invitation(peer, invitation, address: address))
+    }
+
+    private func reviewCandidate(_ review: Review) {
+        if waiting == nil { pairingStatus = nil }
+        #if os(macOS)
+        candidate = review
+        #else
+        model.confirmOnPhone(ClipRelayPreferences.localized("Compare fingerprints on both devices"),
+                             message: "\(review.peer.name)\n\(review.peer.fingerprint)", button: "Trust device") {
+            approve(review)
+        }
+        #endif
     }
 
     private func approve(_ review: Review) {

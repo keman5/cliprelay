@@ -17,6 +17,7 @@ struct Summary: Identifiable, Sendable, Equatable {
     var lastCopied: Date? = nil
     var historyRank: Int64 = 0
     var fromHub = false
+    var sourceDevice: SourceDevice? = nil
 }
 
 struct HubHistoryEntry: Codable, Equatable {
@@ -108,7 +109,7 @@ final class Library {
             CREATE TRIGGER IF NOT EXISTS directory_delete AFTER DELETE ON peers BEGIN UPDATE directory_revision SET value=value+1; END;
             CREATE TABLE IF NOT EXISTS directory_state(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT NOT NULL);
             """, nil, nil, nil) == SQLITE_OK else { throw RelayFailure.storage }
-        if try schemaVersion() < 7 {
+        if try schemaVersion() < 9 {
             try run("BEGIN IMMEDIATE")
             do {
                 if try schemaVersion() == 0 {
@@ -216,6 +217,24 @@ final class Library {
                         """)
                     try run("PRAGMA user_version=7")
                 }
+                if try schemaVersion() == 7 {
+                    try run("ALTER TABLE clips ADD COLUMN source_device TEXT")
+                    try run("PRAGMA user_version=8")
+                }
+                if try schemaVersion() == 8 {
+                    // Version 8 inferred a device for old local rows without recording it in the clip.
+                    struct StoredOrigin: Decodable { let sourceDevice: String? }
+                    let inferredIDs = try query("""
+                        SELECT id,data FROM clips WHERE received=0 AND source_device IS NOT NULL
+                        """) { row -> String? in
+                        let origin = try? Codec.read(StoredOrigin.self, self.blob(row, 1))
+                        return origin?.sourceDevice == nil ? self.string(row, 0) : nil
+                    }.compactMap { $0 }
+                    for id in inferredIDs {
+                        try run("UPDATE clips SET source_device=NULL WHERE id=?", [.text(id)])
+                    }
+                    try run("PRAGMA user_version=9")
+                }
                 try run("COMMIT")
             } catch { try? run("ROLLBACK"); throw error }
         }
@@ -274,6 +293,9 @@ final class Library {
     private func run(_ sql:String,_ args:[Value]=[]) throws {try query(sql,args){_ in ()}}
     private func blob(_ s:OpaquePointer,_ i:Int32)->Data { Data(bytes:sqlite3_column_blob(s,i),count:Int(sqlite3_column_bytes(s,i))) }
     private func string(_ s:OpaquePointer,_ i:Int32)->String {String(cString:sqlite3_column_text(s,i))}
+    private func optionalString(_ statement: OpaquePointer, _ column: Int32) -> String? {
+        sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : string(statement, column)
+    }
     struct Usage {
         let entries: Int64, historyBytes: Int64, jobs: Int64, queuedBytes: Int64
     }
@@ -301,10 +323,13 @@ final class Library {
 
     private func insert(_ clip: Clip, source: String, pinned: Bool = false, key: String, received: Bool? = false,
                         captured: Date? = nil) throws {
-        try run("INSERT INTO clips(id,name,kind,source,pinned,data,content_key,captured,uti,shared,received) VALUES(?,?,?,?,CAST(? AS INTEGER),?,?,CAST(? AS REAL),?,CAST(? AS INTEGER),CAST(NULLIF(?,'') AS INTEGER))",
+        var clip = clip
+        if received == false && clip.sourceDevice == nil { clip.sourceDevice = SourceDevice.current?.rawValue }
+        try run("INSERT INTO clips(id,name,kind,source,pinned,data,content_key,captured,uti,shared,received,source_device) VALUES(?,?,?,?,CAST(? AS INTEGER),?,?,CAST(? AS REAL),?,CAST(? AS INTEGER),CAST(NULLIF(?,'') AS INTEGER),NULLIF(?,''))",
                 [.text(clip.id.uuidString), .text(clip.name), .text(clip.kind), .text(source),
                  .text(pinned ? "1" : "0"), .bytes(try Codec.pack(clip)), .text(key),
-                 .text(String((captured ?? clip.date).timeIntervalSince1970)), .text(clip.type), .text(received == true ? "1" : "0"), .text(received.map { $0 ? "1" : "0" } ?? "")])
+                 .text(String((captured ?? clip.date).timeIntervalSince1970)), .text(clip.type), .text(received == true ? "1" : "0"),
+                 .text(received.map { $0 ? "1" : "0" } ?? ""), .text(clip.sourceDevice ?? "")])
     }
 
     // Incoming messages and archives retain their original IDs for retries and acknowledgements.
@@ -346,7 +371,7 @@ final class Library {
                 guard !targeted.peers.isEmpty, targeted.peers.allSatisfy(allowed.contains) else {
                     throw RelayFailure.unauthorized
                 }
-                var targetedClip = clip
+                var targetedClip = try self.clip(id)
                 targetedClip.deviceOnly = true
                 targetedClip.date = .now
                 for peer in targeted.peers {
@@ -393,12 +418,17 @@ final class Library {
                     """, [.text(key)]) { self.blob($0, 0) }.first
                 let existing = try previous.map { try Codec.read(Clip.self, $0) }
                 let id: String
-                if let existing, existing.type == clip.type, existing.name == clip.name, existing.plain == clip.plain,
+                if var existing, existing.type == clip.type, existing.name == clip.name, existing.plain == clip.plain,
                    existing.isFile == clip.isFile, existing.bytes == clip.bytes, !shouldQueue || existing.id == clip.id {
                     id = existing.id.uuidString
                     try markRecent(id)
                     try run("UPDATE clips SET source=?, captured=MAX(captured, CAST(? AS REAL)) WHERE id=?",
                             [.text(source), .text(String(clip.date.timeIntervalSince1970)), .text(id)])
+                    if let device = clip.sourceDevice ?? SourceDevice.current?.rawValue, device != existing.sourceDevice {
+                        existing.sourceDevice = device
+                        try run("UPDATE clips SET source_device=?,data=? WHERE id=?",
+                                [.text(device), .bytes(try Codec.pack(existing)), .text(id)])
+                    }
                 } else {
                     id = incomingID
                     try insert(clip, source: source, key: key)
@@ -481,7 +511,7 @@ final class Library {
         cachedPages.append((key, rows))
         return rows
     }
-    private static let summaryColumns = "id,name,kind,source,history_pinned,captured,uti,history_burn,expires,shared,expiry_seconds,received,last_copied,history_rowid,EXISTS(SELECT 1 FROM hub_history WHERE id=clipboard_history.id)"
+    private static let summaryColumns = "id,name,kind,source,history_pinned,captured,uti,history_burn,expires,shared,expiry_seconds,received,last_copied,history_rowid,EXISTS(SELECT 1 FROM hub_history WHERE id=clipboard_history.id),source_device"
 
     private func summary(_ statement: OpaquePointer) -> Summary {
         func date(_ column: Int32) -> Date? {
@@ -496,7 +526,8 @@ final class Library {
                        localOnly: sqlite3_column_int(statement, 9) == 0,
                        received: sqlite3_column_type(statement, 11) == SQLITE_NULL ? nil : sqlite3_column_int(statement, 11) != 0,
                        lastCopied: date(12), historyRank: sqlite3_column_int64(statement, 13),
-                       fromHub: sqlite3_column_int(statement, 14) != 0)
+                       fromHub: sqlite3_column_int(statement, 14) != 0,
+                       sourceDevice: optionalString(statement, 15).flatMap(SourceDevice.init(rawValue:)))
     }
 
     func hubHistory() throws -> [HubHistoryEntry] {
@@ -513,16 +544,16 @@ final class Library {
     }
 
     func hubClip(_ id: UUID) throws -> Clip {
-        let data = try query("""
-            SELECT data FROM clips WHERE id=? AND (expires IS NULL OR expires > unixepoch())
+        let clip = try query("""
+            SELECT data,source_device FROM clips WHERE id=? AND (expires IS NULL OR expires > unixepoch())
             AND id NOT IN (SELECT id FROM private_clips)
             AND NOT EXISTS (
                 SELECT 1 FROM clips AS duplicate WHERE duplicate.content_key=clips.content_key
                 AND duplicate.burn=1 AND (duplicate.expires IS NULL OR duplicate.expires > unixepoch())
             )
-            """, [.text(id.uuidString)]) { self.blob($0, 0) }.first
-        guard let data else { throw RelayFailure.unavailable }
-        return try Codec.read(Clip.self, data)
+            """, [.text(id.uuidString)], storedClip).first
+        guard let clip else { throw RelayFailure.unavailable }
+        return clip
     }
 
     func existingHistoryIDs() throws -> Set<String> {
@@ -621,8 +652,8 @@ final class Library {
             try Task.checkCancellation()
             let row = reader.summary(statement)
             if row.name.localizedCaseInsensitiveContains(search) { return row }
-            guard sqlite3_column_type(statement, 15) != SQLITE_NULL else { return nil }
-            let clip = try decoder.decode(Clip.self, from: reader.blob(statement, 15))
+            guard sqlite3_column_type(statement, 16) != SQLITE_NULL else { return nil }
+            let clip = try decoder.decode(Clip.self, from: reader.blob(statement, 16))
             return clip.text?.localizedCaseInsensitiveContains(search) == true ? row : nil
         }
         return matches.compactMap { $0 }.sorted { first, second in
@@ -698,11 +729,16 @@ final class Library {
         guard let data = try query("SELECT data FROM clips WHERE id=?",[.text(id)],{self.blob($0,0)}).first else {throw RelayFailure.invalid}
         return try Codec.read(Clip.self,data)
     }
+    private func storedClip(_ statement: OpaquePointer) throws -> Clip {
+        var clip = try Codec.read(Clip.self, blob(statement, 0))
+        clip.sourceDevice = optionalString(statement, 1) ?? clip.sourceDevice
+        return clip
+    }
     func clip(_ id: String) throws -> Clip {
-        let exists = try query("SELECT 1 FROM clips WHERE id=? AND (expires IS NULL OR expires > unixepoch())",
-                               [.text(id)]) { _ in true }.first ?? false
-        guard exists else { throw RelayFailure.invalid }
-        return try readClip(id)
+        let clip = try query("SELECT data,source_device FROM clips WHERE id=? AND (expires IS NULL OR expires > unixepoch())",
+                             [.text(id)], storedClip).first
+        guard let clip else { throw RelayFailure.invalid }
+        return clip
     }
 
     func useClip(_ id: String, _ use: (Clip) throws -> Void) throws {

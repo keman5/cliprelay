@@ -120,6 +120,7 @@
     "Add to clipboard history": {"extractionState": "manual", "localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "添加到剪切板历史"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "添加到剪切板历史"}}}},
     "Add from system clipboard": {"extractionState": "manual", "localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "从系统剪贴板添加"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "從系统剪贴板添加"}}}},
     "Source device": {"extractionState": "manual", "localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "来源设备"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "來源設备"}}}},
+    "Unknown source device": {"extractionState": "manual", "localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未知来源设备"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "未知來源裝置"}}}},
     "Last copied": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "最近复制"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "最近拷貝"}}}},
     "Remove excluded app?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "移除排除的应用？"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "移除排除的 App？"}}}},
     "Clipboard content from %@ can be recorded again.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "随贴将可以再次记录来自 %@ 的剪贴板内容。"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "隨貼將可以再次記錄來自 %@ 的剪貼簿內容。"}}}},

@@ -17,7 +17,13 @@ import Network
 @MainActor final class Model: ObservableObject {
     @Published var rows: [Summary] = []
     @Published var peers: [Peer] = []
-    @Published var notice = ""
+    @Published var notice = "" {
+        didSet {
+            #if os(iOS)
+            if !notice.isEmpty { showPhoneToast(notice) }
+            #endif
+        }
+    }
     @Published var filter = ""
     @Published var search = ""
     @Published var page = 0
@@ -25,6 +31,8 @@ import Network
     @Published var ready = false
     @Published var busy = false
     #if os(iOS)
+    @Published private(set) var phoneToast: PhoneToast?
+    private var phoneToastExpiry: Task<Void, Never>?
     @Published private(set) var phoneRevision = 0
     private var phoneVersion: (Int64, Int64) = (-1, -1)
     private var readingPhoneClipboard = false
@@ -77,7 +85,12 @@ import Network
                     try library.save(.text("https://developer.apple.com/design"), source: "Studio Mac", received: true)
                     try library.save(.text("let accent = Color.indigo"), source: "Local")
                 }
-                if ProcessInfo.processInfo.arguments.contains("--pending-notice") { notice = "Pending · Studio Mac" }
+                if ProcessInfo.processInfo.arguments.contains("--pending-notice") { showPhoneToast("Pending · Studio Mac") }
+                if ProcessInfo.processInfo.arguments.contains("--received-toast"), let library {
+                    let clip = Clip.text("Received clipboard fixture")
+                    try library.save(clip, source: "Studio Mac", received: true)
+                    showPhoneToast(ClipRelayPreferences.localized("Received"), clipID: clip.id.uuidString)
+                }
                 reload()
             } catch { notice = error.localizedDescription }
             return
@@ -100,7 +113,7 @@ import Network
             let x = Exchange(try Library(Library.directory()), try Identity.load(name: name), transferAllowed: { !ClipRelayPreferences.paused })
             #endif
             transfer = x
-            x.didReceive = { [weak self] route in
+            x.didReceive = { [weak self] route, clipID in
                 Task { @MainActor in
                     self?.reload()
                     #if os(macOS)
@@ -111,6 +124,9 @@ import Network
                     #else
                     self?.recordPhoneRoute(route)
                     if ClipRelayPreferences.defaults.bool(forKey: "phone.syncSound") { AudioServicesPlaySystemSound(1057) }
+                    if UIApplication.shared.applicationState == .active, !ClipRelayPreferences.historyLocked {
+                        self?.showPhoneToast(ClipRelayPreferences.localized("Received"), clipID: clipID)
+                    }
                     #endif
                 }
             }
@@ -232,8 +248,8 @@ import Network
             return
         }
         var failures: [String] = []
-        var count = 0
-        defer { if count > 0 { reload() } }
+        var saved: [String] = []
+        defer { if !saved.isEmpty { reload() } }
         for (index, provider) in providers.enumerated() {
             let result: Result<Clip, Error>
             do {
@@ -244,8 +260,7 @@ import Network
             guard !Task.isCancelled, board.changeCount == version,
                   manually || (!ClipRelayPreferences.paused && ClipRelayPreferences.phoneCapturesClipboard) else { return }
             do {
-                try save([result.get()])
-                count += 1
+                saved.append(contentsOf: try save([result.get()]))
             } catch {
                 let name = provider.suggestedName ?? String(format: ClipRelayPreferences.localized("Item %lld"), index + 1)
                 failures.append(name + " · " + ClipRelayPreferences.localized(error.localizedDescription))
@@ -253,7 +268,10 @@ import Network
         }
         settings.set(version, forKey: key)
         if manually || !failures.isEmpty {
-            notice = ([String(format: ClipRelayPreferences.localized("Saved %lld items"), count)] + failures).joined(separator: "\n")
+            let message = ([String(format: ClipRelayPreferences.localized("Saved %lld items"), saved.count)] + failures).joined(separator: "\n")
+            showPhoneToast(message, clipID: saved.last)
+        } else if let id = saved.last {
+            showPhoneToast(String(format: ClipRelayPreferences.localized("Saved %lld items"), saved.count), clipID: id)
         }
     }
 
@@ -306,11 +324,11 @@ import Network
     }
     #endif
     func operation(_ body:()throws->Void) {do{try body();notice="";reload()}catch{notice=error.localizedDescription}}
-    func save(_ clips: [Clip]) throws {
+    @discardableResult func save(_ clips: [Clip]) throws -> Set<String> {
         guard let library else { throw RelayFailure.storage }
         #if os(macOS)
         let send = macPauseUntil == nil && (clipboardSettings.object(forKey: "clipboard.sendAutomatically") as? Bool ?? true)
-        try library.saveCopies(clips, source: "Local", sendToPeers: send, privateToDevice: !send)
+        let ids = try library.saveCopies(clips, source: "Local", sendToPeers: send, privateToDevice: !send)
         if send { syncRequested = true }
         #else
         let send = ClipRelayPreferences.defaults.bool(forKey: "phone.autoSend") && !ClipRelayPreferences.paused
@@ -329,6 +347,7 @@ import Network
         }
         #endif
         page = 0
+        return ids
     }
 
     func storedClip(_ id: String) throws -> Clip {
@@ -353,6 +372,49 @@ import Network
         return true
     }
     #if os(iOS)
+    func showPhoneToast(_ title: String, clipID: String? = nil, message: String? = nil, action: PhoneToast.Action? = nil) {
+        guard !title.isEmpty, action != nil || phoneToast?.action == nil else { return }
+        phoneToastExpiry?.cancel()
+        let toast = PhoneToast(title: title, message: message, clipID: clipID, action: action)
+        phoneToast = toast
+        if action == nil {
+            phoneToastExpiry = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                self?.dismissPhoneToast(toast)
+            }
+        }
+        AccessibilityNotification.Announcement([title, message].compactMap { $0 }.joined(separator: "\n")).post()
+    }
+
+    func clearPhoneToast() {
+        phoneToastExpiry?.cancel()
+        phoneToast = nil
+    }
+
+    func confirmOnPhone(_ title: String, message: String? = nil, button: LocalizedStringKey,
+                        destructive: Bool = false, perform: @escaping () -> Void) {
+        showPhoneToast(title, message: message,
+                       action: .init(title: button, destructive: destructive, perform: perform))
+    }
+
+    func dismissPhoneToast(_ toast: PhoneToast) {
+        if phoneToast?.id == toast.id { clearPhoneToast() }
+    }
+
+    func copyPhoneToast(_ toast: PhoneToast) {
+        guard phoneToast?.id == toast.id else { return }
+        dismissPhoneToast(toast)
+        operation {
+            if let id = toast.clipID {
+                guard let library else { throw RelayFailure.storage }
+                try library.useClip(id) { try systemCopy($0) }
+            } else {
+                try systemCopy(.text(toast.title))
+            }
+        }
+        if notice.isEmpty { phoneCopyFeedback() }
+    }
+
     func phoneCopyFeedback() {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         AccessibilityNotification.Announcement(ClipRelayPreferences.localized("Copied")).post()
@@ -637,6 +699,7 @@ import Network
             }
             #if os(iOS)
             if quietly { return }
+            if received > 0, failures.isEmpty, phoneToast?.clipID != nil { return }
             #endif
             if !quietly || !routes.isEmpty || received > 0 || !failures.isEmpty {
                 if !failures.isEmpty {

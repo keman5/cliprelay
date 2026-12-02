@@ -41,6 +41,7 @@ struct Clip: Codable, Identifiable {
     var isFile: Bool?
     var deviceOnly: Bool?
     var relayReceiptRequested: Bool?
+    var sourceDevice: String?
     static let limit = 10_000_000
     func validate() throws {
         guard !bytes.isEmpty, name.utf8.count <= 512, !type.isEmpty, type.utf8.count < 160 else { throw RelayFailure.invalid }

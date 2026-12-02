@@ -218,7 +218,9 @@ struct MenuContent: View {
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { row in
                         VStack(spacing: 0) {
-                            Button { copyAndClose(row) } label: { label(for: row, previewing: row.id == preview?.id) }
+                            Button { copyAndClose(row) } label: {
+                                label(for: row, previewing: row.id == preview?.id)
+                            }
                                 .buttonStyle(MacMenuRowStyle(hovering: hoveredID == row.id) { hovering in
                                     if hovering {
                                         hoveredID = row.id
@@ -439,6 +441,10 @@ struct MenuContent: View {
                     MacMenuPreviewAnchors(title: previewing ? $0 : nil)
                 }
             MacClipStatus(row: row)
+            ClipSourceDeviceIcon(device: row.sourceDevice)
+                .font(.system(size: 11))
+                .foregroundStyle(palette.secondary)
+                .fixedSize()
             if let date = row.macDisplayDate {
                 Text(date, format: .relative(presentation: .named, unitsStyle: .abbreviated))
                     .font(.system(size: 10))
