@@ -554,10 +554,18 @@ enum QA {
         else { throw RelayFailure.invalid }
 
         var phone = SyncSchedule()
-        guard phone.phoneReconnectIsDue(busy: false), !phone.takeDeferredSync(),
-              !phone.phoneReconnectIsDue(busy: true), !phone.phoneReconnectIsDue(busy: true),
+        guard phone.canStart(busy: false, retryWhenBusy: true), !phone.takeDeferredSync(),
+              !phone.canStart(busy: true, retryWhenBusy: true), !phone.canStart(busy: true, retryWhenBusy: true),
               phone.takeDeferredSync(), !phone.takeDeferredSync() else { throw RelayFailure.invalid }
-        print("PASS desktop retry timing and phone reconnect deferral")
+        var overlapping = SyncSchedule()
+        overlapping.deferSync()
+        guard overlapping.desktopSyncIsDue(at: start, canSync: true, retriesEnabled: false),
+              !overlapping.canStart(busy: true, retryWhenBusy: true),
+              overlapping.desktopSyncIsDue(at: start.addingTimeInterval(1), canSync: true, retriesEnabled: false),
+              !overlapping.canStart(busy: true, retryWhenBusy: false),
+              !overlapping.desktopSyncIsDue(at: start.addingTimeInterval(2), canSync: true, retriesEnabled: false)
+        else { throw RelayFailure.invalid }
+        print("PASS desktop retry timing, phone reconnect coalescing, and automatic work survives an overlapping manual sync")
     }
 
     static func testAppearancePreferences() throws {

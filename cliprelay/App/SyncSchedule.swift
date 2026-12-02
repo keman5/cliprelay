@@ -21,11 +21,9 @@ struct SyncSchedule {
         return true
     }
 
-    mutating func phoneReconnectIsDue(busy: Bool) -> Bool {
-        guard !busy else {
-            deferSync()
-            return false
-        }
-        return true
+    mutating func canStart(busy: Bool, retryWhenBusy: Bool) -> Bool {
+        guard busy else { return true }
+        if retryWhenBusy { deferSync() }
+        return false
     }
 }

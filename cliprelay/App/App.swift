@@ -248,7 +248,7 @@ import Network
     private func retryPhoneSync() {
         guard UIApplication.shared.applicationState == .active, !peers.isEmpty, !ClipRelayPreferences.paused,
               ClipRelayPreferences.phoneReconnectSync.isEnabled() else { return }
-        if syncSchedule.phoneReconnectIsDue(busy: busy) { startQuietSync() }
+        if syncSchedule.canStart(busy: busy, retryWhenBusy: true) { startQuietSync() }
     }
     #endif
     func startNetworking(port: UInt16 = 0) {
@@ -528,16 +528,8 @@ import Network
             }
             catch {report(error.localizedDescription);return}
         }
-        guard !busy else {
-            #if os(iOS)
-            if clip != nil { syncSchedule.deferSync() }
-            #endif
-            if clip != nil && !quietly {
-                report(ClipRelayPreferences.localized("Pending"))
-                #if os(macOS)
-                syncSchedule.deferSync()
-                #endif
-            }
+        guard syncSchedule.canStart(busy: busy, retryWhenBusy: quietly || clip != nil) else {
+            if clip != nil && !quietly { report(ClipRelayPreferences.localized("Pending")) }
             return
         }
         #if os(iOS)
