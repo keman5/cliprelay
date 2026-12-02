@@ -3,13 +3,18 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { unstable_readConfig } from 'wrangler';
 
 const config = process.env.CLIPRELAY_CONFIG_DIR ?? join(homedir(), '.config', 'cliprelay-test');
 const { RELAY_TOKEN } = JSON.parse(readFileSync(join(config, 'worker-secrets.json'), 'utf8'));
 assert.match(RELAY_TOKEN, /^[a-f0-9]{64}$/);
 const reader = randomBytes(32).toString('hex');
 const box = createHash('sha256').update(reader).digest('hex');
-const endpoint = 'https://cliprelay-test.macseek.cc/v1/box/' + box;
+const workerConfig = fileURLToPath(new URL('../cloud/wrangler.jsonc', import.meta.url));
+const { routes } = unstable_readConfig({ config: workerConfig });
+const base = new URL(process.argv[2] ?? 'https://' + routes.find(route => route.custom_domain).pattern);
+const endpoint = new URL('/v1/box/' + box, base).href;
 const object = endpoint + '/' + randomUUID();
 const auth = { Authorization: 'Bearer ' + RELAY_TOKEN };
 const owner = { ...auth, 'X-ClipRelay-Reader': reader };
@@ -29,4 +34,4 @@ try {
   assert.equal((await request(object, 'DELETE', owner)).status, 204);
 }
 assert.deepEqual((await (await request(endpoint, 'GET', owner)).json()).ids, []);
-console.log('PASS live Worker authentication, reader isolation, immutable retry, conflict, cleanup');
+console.log('PASS Worker authentication, reader isolation, immutable retry, conflict, cleanup');
