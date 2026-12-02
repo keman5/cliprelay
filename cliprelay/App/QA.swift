@@ -189,7 +189,7 @@ enum QA {
                 let queued = "Queued while the iPhone was offline"
                 if sender {
                     let clip = Clip.text(queued)
-                    try lib.saveCopies([clip], source: "QA", sendToPeers: true)
+                    try lib.saveCopies([clip], source: "QA", mode: .sendToPeers)
                     try await wait { try lib.deliveries.deliveryStates(clip.id.uuidString)[peer.id] == .received }
                 } else {
                     let client = Exchange(lib, me)
@@ -1127,7 +1127,7 @@ enum QA {
               try destination.library.devices.peers().contains(sender.me.peer) else { throw RelayFailure.invalid }
         let groupClip = Clip.text("Directory-introduced peer delivery")
         print("QA synchronized directory")
-        try sender.library.saveCopies([groupClip], source: "QA", sendToPeers: true)
+        try sender.library.saveCopies([groupClip], source: "QA", mode: .sendToPeers)
         try sender.prepareCopies(to: destination.me.peer)
         guard try await sender.flush(to: destination.me.peer, cloud: nil, address: .hostPort(host: "127.0.0.1", port: 48234)) == ["LAN"],
               try destination.library.clip(groupClip.id.uuidString).bytes == groupClip.bytes else { throw RelayFailure.invalid }
@@ -1299,7 +1299,7 @@ enum QA {
         defer { try? sender.library.devices.setLANAddress(address, peer: peer) }
         let clip = Clip.text("Queued copy with a preparation limit")
         let id = clip.id.uuidString
-        try sender.library.saveCopies([clip], source: "QA", sendToPeers: true)
+        try sender.library.saveCopies([clip], source: "QA", mode: .sendToPeers)
 
         try await sender.flushCopy(id, to: peer, cloud: nil, preparingAtMost: 0)
         guard try sender.library.deliveries.sharedSends(peer).contains(id),
@@ -1323,7 +1323,7 @@ enum QA {
             try exchange.library.devices.pair(peer)
         }
         let initial = Clip.text("Waiting before the phone publishes its service")
-        try mac.library.saveCopies([initial], source: "QA", sendToPeers: true)
+        try mac.library.saveCopies([initial], source: "QA", mode: .sendToPeers)
         mac.discovery.didDiscover = { [weak mac] services in
             guard services.contains(phone.me.peer.service) else { return }
             Task { [weak mac] in try await mac?.flushCopies(to: phone.me.peer, cloud: nil) }
@@ -1343,7 +1343,7 @@ enum QA {
         }
         try await waitForDelivery(initial)
         let reopened = Clip.text("Waiting while the phone service remains visible")
-        try mac.library.saveCopies([reopened], source: "QA", sendToPeers: true)
+        try mac.library.saveCopies([reopened], source: "QA", mode: .sendToPeers)
         phone.announceForeground()
         try await waitForDelivery(reopened)
         print("PASS paired device foreground announcement triggers queued delivery without rediscovery")
@@ -1352,7 +1352,7 @@ enum QA {
         guard mac.discovery.services.isEmpty, mac.discovery.routes(for: phone.me.peer.service).isEmpty,
               mac.discovery.invitations().isEmpty else { throw RelayFailure.invalid }
         let restarted = Clip.text("Waiting while local discovery is turned off")
-        try mac.library.saveCopies([restarted], source: "QA", sendToPeers: true)
+        try mac.library.saveCopies([restarted], source: "QA", mode: .sendToPeers)
         mac.discovery.restart()
         try await waitForDelivery(restarted)
         print("PASS Bonjour restart clears cached routes and rediscovers a paired device")

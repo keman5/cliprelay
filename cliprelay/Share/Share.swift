@@ -80,7 +80,7 @@ final class Share: UIViewController {
         do {
             if shouldSend && ClipRelayPreferences.paused { status.text = localized("已暂停记录与同步"); return }
             if shouldSend, try library.devices.peers().isEmpty { throw RelayFailure.unauthorized }
-            let ids = try library.saveCopies(records, source: "Share", sendToPeers: shouldSend, privateToDevice: !shouldSend)
+            let ids = try library.saveCopies(records, source: "Share", mode: shouldSend ? .sendToPeers : .privateToDevice)
             guard shouldSend else {
                 extensionContext?.completeRequest(returningItems: nil)
                 return

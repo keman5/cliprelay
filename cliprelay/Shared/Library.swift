@@ -97,7 +97,7 @@ final class Library {
                 if let duplicate { try StoredClip.inheritExpiry(from: duplicate, to: id, in: database) }
             }
             if privateToDevice || clip.deviceOnly == true {
-                try database.run("INSERT OR IGNORE INTO private_clips VALUES(?)", [.text(id)])
+                try StoredClip.markPrivate(id, in: database)
             }
             try afterSave(id, alreadyStored)
             try capacity.pruneAfterSave(protecting: [id])
@@ -105,33 +105,15 @@ final class Library {
     }
 
     @discardableResult
-    func saveCopies(_ clips: [Clip], source: String, sendToPeers: Bool = false, privateToDevice: Bool = false) throws -> Set<String> {
-        return try database.write {
-            let shouldQueue = try sendToPeers && devices.hasPeers()
+    func saveCopies(_ clips: [Clip], source: String, mode: LocalSave = .history) throws -> Set<String> {
+        try database.write {
+            let shouldQueue = try mode == .sendToPeers && devices.hasPeers()
             var saved: Set<String> = []
             for clip in clips {
                 try clip.validate()
-                let key = clip.historyContentKey
-                let incomingID = clip.id.uuidString
-                let existing = try StoredClip.latestLocalCopy(key: key, in: database)
-                let id: String
-                if let existing, existing.type == clip.type, existing.name == clip.name, existing.plain == clip.plain,
-                   existing.isFile == clip.isFile, existing.bytes == clip.bytes, !shouldQueue || existing.id == clip.id {
-                    id = existing.id.uuidString
-                    try StoredClip.refreshLocalCopy(existing, with: clip, source: source, in: database)
-                } else {
-                    id = incomingID
-                    try StoredClip.insert(clip, source: source, key: key, origin: .local, into: database)
-                    if privateToDevice {
-                        try database.run("INSERT OR IGNORE INTO private_clips VALUES(?)", [.text(id)])
-                    }
-                    if let existing {
-                        try StoredClip.inheritExpiry(from: existing.id.uuidString, to: id, in: database)
-                    }
-                }
-                if shouldQueue {
-                    try deliveries.enqueueSharedCopies(id)
-                }
+                let id = try StoredClip.recordLocalCopy(clip, source: source, requiresOwnID: shouldQueue,
+                                                        privateToDevice: mode == .privateToDevice, in: database)
+                if shouldQueue { try deliveries.enqueueSharedCopies(id) }
                 saved.insert(id)
             }
             try capacity.pruneAfterSave(protecting: saved)

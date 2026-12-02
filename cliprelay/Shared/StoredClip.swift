@@ -54,7 +54,28 @@ enum StoredClip {
         return true
     }
 
-    static func latestLocalCopy(key: String, in database: SQLiteConnection) throws -> Clip? {
+    static func recordLocalCopy(_ clip: Clip, source: String, requiresOwnID: Bool, privateToDevice: Bool,
+                                in database: SQLiteConnection) throws -> String {
+        let key = clip.historyContentKey
+        let existing = try latestLocalCopy(key: key, in: database)
+        if let existing, existing.type == clip.type, existing.name == clip.name, existing.plain == clip.plain,
+           existing.isFile == clip.isFile, existing.bytes == clip.bytes, !requiresOwnID || existing.id == clip.id {
+            try refreshLocalCopy(existing, with: clip, source: source, in: database)
+            return existing.id.uuidString
+        }
+
+        let id = clip.id.uuidString
+        try insert(clip, source: source, key: key, origin: .local, into: database)
+        if privateToDevice { try markPrivate(id, in: database) }
+        if let existing { try inheritExpiry(from: existing.id.uuidString, to: id, in: database) }
+        return id
+    }
+
+    static func markPrivate(_ id: String, in database: SQLiteConnection) throws {
+        try database.run("INSERT OR IGNORE INTO private_clips VALUES(?)", [.text(id)])
+    }
+
+    private static func latestLocalCopy(key: String, in database: SQLiteConnection) throws -> Clip? {
         try database.query("""
             SELECT data FROM clips WHERE content_key=? AND \(unexpired())
             AND received=0 AND id NOT IN (SELECT id FROM hub_history)
@@ -62,7 +83,7 @@ enum StoredClip {
             """, [.text(key)], decodePayload).first
     }
 
-    static func refreshLocalCopy(_ existing: Clip, with clip: Clip, source: String, in database: SQLiteConnection) throws {
+    private static func refreshLocalCopy(_ existing: Clip, with clip: Clip, source: String, in database: SQLiteConnection) throws {
         let id = existing.id.uuidString
         let captured = String(clip.date.timeIntervalSince1970)
         try markRecent(id, in: database)

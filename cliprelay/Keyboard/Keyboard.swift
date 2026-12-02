@@ -166,7 +166,7 @@ final class Keyboard: UIInputViewController {
         do {
             let clip = Clip.text(text)
             let send = !manually && ClipRelayPreferences.keyboardSendsClipboard.isEnabled()
-            let ids = try library.saveCopies([clip], source: "Keyboard", sendToPeers: send, privateToDevice: !send)
+            let ids = try library.saveCopies([clip], source: "Keyboard", mode: send ? .sendToPeers : .privateToDevice)
             if send { Task { await ExtensionDelivery.attempt(library, ids: ids) } }
             if manually { pinnedOnly = false; filter = ""; listOffset = .zero }
             page = 0

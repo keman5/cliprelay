@@ -279,11 +279,11 @@ import Network
         guard let library else { throw RelayFailure.storage }
         #if os(macOS)
         let send = macPauseUntil == nil && ClipRelayPreferences.macAutoSend.isEnabled(in: clipboardSettings)
-        let ids = try library.saveCopies(clips, source: "Local", sendToPeers: send, privateToDevice: !send)
+        let ids = try library.saveCopies(clips, source: "Local", mode: send ? .sendToPeers : .privateToDevice)
         if send { syncSchedule.deferSync() }
         #else
         let send = ClipRelayPreferences.phoneAutoSend.isEnabled() && !ClipRelayPreferences.paused
-        let ids = try library.saveCopies(clips, source: "Local", sendToPeers: send, privateToDevice: !send)
+        let ids = try library.saveCopies(clips, source: "Local", mode: send ? .sendToPeers : .privateToDevice)
         if send, let transfer, !peers.isEmpty, !ids.isEmpty {
             startNetworking()
             let cloud = try? Cloud.configured()
@@ -430,7 +430,7 @@ import Network
         guard let library else { throw RelayFailure.storage }
         guard let clips = try macClipboard.read(clipboard) else { return }
         let saved = clips.save { clip in
-            try library.saveCopies([clip], source: source, sendToPeers: sendToPeers, privateToDevice: !sendToPeers)
+            try library.saveCopies([clip], source: source, mode: sendToPeers ? .sendToPeers : .privateToDevice)
         }
         if !saved.clips.isEmpty {
             reload()
