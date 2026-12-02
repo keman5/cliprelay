@@ -17,3 +17,4 @@ jobs:
       - run: npm audit --audit-level=high
       - run: bash build.sh
       - run: node scripts/verify-web.mjs --api-only
+      - run: node cliprelay/scripts/verify-cloud.mjs --local
