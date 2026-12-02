@@ -167,10 +167,28 @@ try {
   await categories.getByRole('button', { name: '完成', exact: true }).click();
   assert.equal(await page.getByRole('tab', { name: '全部 (2)', exact: true }).getAttribute('aria-selected'), 'true');
   assert.equal(await page.locator('#composer-category-select').inputValue(), '未分类');
+
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '分类管理', exact: true }).click();
+  await categories.getByLabel('新增分类名称').fill('原账号专用分类');
+  await categories.getByRole('button', { name: '新增分类', exact: true }).click();
+  await categories.getByText('原账号专用分类', { exact: true }).waitFor();
+  await categories.getByRole('button', { name: '完成', exact: true }).click();
+  await page.locator('#composer-category-select').selectOption('原账号专用分类');
+  await page.getByRole('button', { name: /切换账号/ }).click();
+  await page.getByRole('button', { name: '免邮箱注册账号', exact: true }).click();
+  await page.locator('#auth-username-input').fill(username + '_b');
+  await page.locator('#auth-password-input').fill(password);
+  await page.getByRole('button', { name: '完成注册并登录', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#composer-category-select').inputValue(), '未分类');
+  await composer.fill('另一个账号的条目');
+  await composer.press('Enter');
+  await page.getByRole('status').filter({ hasText: '已归档至「未分类」' }).waitFor();
+  assert.equal(await page.getByRole('tab', { name: /^原账号专用分类 \(/ }).count(), 0);
   assert.deepEqual(errors, []);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await context.close();
   console.log('PASS: Edge account, draft, persistence, history, category updates, stale-tab conflicts, and mobile width');
-  console.log('Test user (cleanup via D1): ' + username);
+  console.log('Test users (cleanup via D1): ' + [username, username + '_b'].join(', '));
 } finally { await browser.close(); }

@@ -37,7 +37,7 @@ export default function App() {
   const currentUser = session?.account ?? null;
   const rememberMe = session?.remember ?? false;
 
-  const [composerCategory, setComposerCategory] = useState(DEFAULT_CATEGORY);
+  const [preferredComposerCategory, setComposerCategory] = useState(DEFAULT_CATEGORY);
   const [composerSession, setComposerSession] = useState(0);
 
   const [history, dispatchHistory] = useReducer(reduceHistoryView, initialHistoryView);
@@ -146,6 +146,7 @@ export default function App() {
   // Compute derived data
   const allItems = currentUser?.items ?? [];
   const categories = currentUser?.categories ?? [DEFAULT_CATEGORY];
+  const composerCategory = categories.includes(preferredComposerCategory) ? preferredComposerCategory : DEFAULT_CATEGORY;
   const timelineBuckets = buildTimelineBuckets(allItems);
   const favoriteCount = allItems.filter((it) => it.favorite).length;
 
