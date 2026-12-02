@@ -105,7 +105,7 @@ import Network
             #if os(macOS)
             macClipboard.track(.general)
             let x = Exchange(try Library(Library.directory()), try Identity.load(name: name), transferAllowed: {
-                ClipRelayPreferences.activePauseDeadline(ClipRelayPreferences.pauseDeadline(in: clipboardSettings)) == nil
+                !ClipRelayPreferences.isClipboardPaused(in: clipboardSettings)
             })
             #else
             let x = Exchange(try Library(Library.directory()), try Identity.load(name: name), transferAllowed: { !ClipRelayPreferences.paused })
@@ -486,45 +486,38 @@ import Network
         Task { await syncConfigured(quietly: true) }
     }
 
-    func syncConfigured(_ clip: Clip? = nil, to peer: Peer? = nil, quietly: Bool = false, feedback: ((String) -> Void)? = nil) async {
+    private var isSyncPaused: Bool {
         #if os(macOS)
-        if macPauseUntil != nil {
-            await sync(nil, clip: clip, to: peer, quietly: quietly, feedback: feedback)
+        ClipRelayPreferences.isClipboardPaused(in: clipboardSettings)
+        #else
+        ClipRelayPreferences.paused
+        #endif
+    }
+
+    func syncConfigured(_ clip: Clip? = nil, to destination: Peer? = nil, quietly: Bool = false,
+                        feedback: ((String) -> Void)? = nil) async {
+        let deliver = feedback ?? { self.notice = $0 }
+        guard !isSyncPaused else {
+            if !quietly { deliver(ClipRelayPreferences.localized("已暂停记录与同步")) }
             return
         }
-        #endif
+        guard let transfer else {
+            if !quietly { deliver(RelayFailure.storage.localizedDescription) }
+            return
+        }
+
         let cloud: Cloud?
+        let report: (String) -> Void
         do {
             cloud = try Cloud.configured()
+            report = deliver
         } catch {
-            let report = feedback ?? { self.notice = $0 }
-            await sync(nil, clip: clip, to: peer, quietly: quietly) { result in
+            cloud = nil
+            report = { result in
                 guard !quietly else { return }
                 let warning = ClipRelayPreferences.localized("Cloud relay") + " · " + error.localizedDescription
-                report(result.isEmpty ? warning : result + "\n" + warning)
+                deliver(result.isEmpty ? warning : result + "\n" + warning)
             }
-            return
-        }
-        await sync(cloud, clip: clip, to: peer, quietly: quietly, feedback: feedback)
-    }
-    private func sync(_ cloud: Cloud?, clip: Clip?, to destination: Peer?, quietly: Bool,
-                      feedback: ((String) -> Void)? = nil) async {
-        let report = feedback ?? { self.notice = $0 }
-        #if os(macOS)
-        guard macPauseUntil == nil else {
-            if !quietly { report(ClipRelayPreferences.localized("已暂停记录与同步")) }
-            return
-        }
-        #endif
-        #if os(iOS)
-        guard !ClipRelayPreferences.paused else {
-            if !quietly { report(ClipRelayPreferences.localized("已暂停记录与同步")) }
-            return
-        }
-        #endif
-        guard let transfer else {
-            if !quietly { report(RelayFailure.storage.localizedDescription) }
-            return
         }
         if let clip {
             do {
@@ -558,15 +551,8 @@ import Network
             #else
             let pullPolicy = quietly ? Exchange.LANPullPolicy.none : .afterDelivery
             #endif
-            guard let result = try await transfer.synchronize(
-                recipients, sending: clip?.id, cloud: cloud, lanPull: pullPolicy, shouldContinue: {
-                    #if os(macOS)
-                    self.macPauseUntil == nil
-                    #else
-                    true
-                    #endif
-                }
-            ) else { return }
+            guard let result = try await transfer.synchronize(recipients, sending: clip?.id, cloud: cloud, lanPull: pullPolicy)
+            else { return }
             let (routes, received, failures, unavailable) = (result.routes, result.received, result.failures, result.unavailable)
             #if os(iOS)
             if quietly { return }

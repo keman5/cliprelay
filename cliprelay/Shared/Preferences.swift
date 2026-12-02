@@ -108,7 +108,11 @@ enum ClipRelayPreferences {
         return deadline
     }
 
-    static var paused: Bool { activePauseDeadline(pauseDeadline()) != nil }
+    static func isClipboardPaused(in store: UserDefaults = defaults) -> Bool {
+        activePauseDeadline(pauseDeadline(in: store)) != nil
+    }
+
+    static var paused: Bool { isClipboardPaused() }
     #if os(iOS)
     enum ClipboardCapture: String, CaseIterable {
         case phone = "phone.captureVersion"
@@ -121,7 +125,7 @@ enum ClipRelayPreferences {
         }
 
         func skipAutomaticCopy(version: Int, in store: UserDefaults = defaults) -> Bool {
-            let paused = activePauseDeadline(pauseDeadline(in: store)) != nil
+            let paused = isClipboardPaused(in: store)
             if paused || store.bool(forKey: resumeKey) {
                 // iOS provides no copy timestamp after suspension.
                 recordVersion(version, in: store)

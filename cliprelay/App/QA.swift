@@ -1036,13 +1036,13 @@ enum QA {
         let waiting = Clip.text("Unrelated automatic backlog")
         try disabled.library.save(waiting, source: "QA", mode: .sendToPeers)
         try disabled.queue(intended, to: [pairedHub])
-        let paused = try await disabled.synchronize(
-            [pairedHub], sending: intended.id, cloud: nil, lanPull: .none, shouldContinue: { false }
-        )
-        guard paused == nil, (try? hub.library.clip(intended.id.uuidString)) == nil else { throw RelayFailure.invalid }
-        let sent = try await disabled.synchronize(
-            [pairedHub], sending: intended.id, cloud: nil, lanPull: .none, shouldContinue: { true }
-        )
+        let pausedExchange = Exchange(disabled.library, disabled.me, transferAllowed: { false })
+        let paused = try await pausedExchange.synchronize([pairedHub], sending: intended.id, cloud: nil, lanPull: .none)
+        let pausedPull = try await pausedExchange.synchronize([], sending: nil, cloud: nil, lanPull: .beforeDelivery)
+        guard paused == nil, pausedPull == nil,
+              try disabled.library.deliveries.deliveryStates(intended.id.uuidString)[pairedHub.id] == .pending,
+              (try? hub.library.clip(intended.id.uuidString)) == nil else { throw RelayFailure.invalid }
+        let sent = try await disabled.synchronize([pairedHub], sending: intended.id, cloud: nil, lanPull: .none)
         guard sent?.routes == ["LAN"], sent?.failures.isEmpty == true,
               try hub.library.clip(intended.id.uuidString).text == intended.text,
               (try? hub.library.clip(waiting.id.uuidString)) == nil else { throw RelayFailure.invalid }
@@ -1055,7 +1055,7 @@ enum QA {
         guard receivedEvents == [received], sentEvents == [.sent(.lan)] else { throw RelayFailure.invalid }
         disabled.onEvent = nil
         let backlog = try await disabled.synchronize(
-            [pairedHub], sending: nil, cloud: nil, lanPull: .none, shouldContinue: { true }
+            [pairedHub], sending: nil, cloud: nil, lanPull: .none
         )
         guard backlog?.routes == ["LAN"], backlog?.failures.isEmpty == true,
               try hub.library.clip(waiting.id.uuidString).text == waiting.text else { throw RelayFailure.invalid }

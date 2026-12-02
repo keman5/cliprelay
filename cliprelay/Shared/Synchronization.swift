@@ -33,8 +33,9 @@ extension Exchange {
     }
 
     @MainActor
-    func synchronize(_ recipients: [Peer], sending clipID: UUID?, cloud: Cloud?, lanPull: LANPullPolicy,
-                     shouldContinue: () -> Bool) async throws -> SyncResult? {
+    func synchronize(_ recipients: [Peer], sending clipID: UUID?, cloud: Cloud?, lanPull: LANPullPolicy) async throws -> SyncResult? {
+        try Task.checkCancellation()
+        guard isTransferAllowed else { return nil }
         var result = SyncResult()
         if clipID == nil, lanPull == .beforeDelivery {
             // Concurrent reads keep an offline peer from delaying the others.
@@ -51,7 +52,7 @@ extension Exchange {
 
         for peer in recipients {
             try Task.checkCancellation()
-            guard shouldContinue() else { return nil }
+            guard isTransferAllowed else { return nil }
             if let clipID {
                 do { result.routes += try await flush(to: peer, cloud: cloud, only: clipID.uuidString) }
                 catch { result.failures.append(peer.name) }
@@ -74,6 +75,7 @@ extension Exchange {
 
         if clipID == nil {
             try Task.checkCancellation()
+            guard isTransferAllowed else { return nil }
             var pullError: Error?
             if let cloud {
                 do { result.received += try await pull(cloud) }
@@ -81,11 +83,12 @@ extension Exchange {
             }
             for peer in recipients {
                 try Task.checkCancellation()
+                guard isTransferAllowed else { return nil }
                 try? await flushTerminalReceipts(to: peer, cloud: cloud)
             }
             if let pullError { throw pullError }
         }
         try Task.checkCancellation()
-        return result
+        return isTransferAllowed ? result : nil
     }
 }

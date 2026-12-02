@@ -33,6 +33,7 @@ final class Exchange {
     private let forwardingAllowed: () -> Bool
     private let directoryAllowed: () -> Bool
     private let transferAllowed: () -> Bool
+    var isTransferAllowed: Bool { transferAllowed() }
     private struct Forward: Codable {
         let id: UUID
         let wire: Data
