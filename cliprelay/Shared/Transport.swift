@@ -681,6 +681,29 @@ final class Exchange {
         _ = try await flush(to: peer, cloud: cloud, only: id)
     }
 
+    private enum DeliveryRoute: String {
+        case lan = "LAN"
+        case relay = "LAN Relay"
+        case cloud = "Cloud"
+
+        var state: DeliveryState { self == .lan ? .received : .relayed }
+    }
+
+    private func deliverQueuedWire(_ wire: Data, id: String, to peer: Peer, at address: NWEndpoint?,
+                                   cloud: Cloud?, acknowledgement: String) async throws -> DeliveryRoute? {
+        do {
+            try await sendLAN(wire, id: id, to: peer, at: address, purpose: acknowledgement)
+            return .lan
+        } catch {
+            guard transferAllowed() else { return nil }
+            if address == nil, await relay(wire, id: id, destination: peer) { return .relay }
+            guard transferAllowed() else { return nil }
+            guard let cloud else { throw error }
+            try await cloud.put(wire, peer.box, id)
+            return .cloud
+        }
+    }
+
     @discardableResult func flush(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil, only idFilter: String? = nil) async throws -> [String] {
         guard try library.devices.peers().contains(peer) else { throw RelayFailure.unauthorized }
         var routes: [String] = []
@@ -688,25 +711,11 @@ final class Exchange {
             guard transferAllowed() else { break }
             guard let wire = try library.deliveries.claimPending(id, to: peer) else { continue }
             defer { library.deliveries.releasePending(id, to: peer) }
-            let state: DeliveryState
-            do {
-                try await sendLAN(wire, id: id, to: peer, at: address)
-                routes.append("LAN")
-                state = .received
-            } catch {
-                guard transferAllowed() else { break }
-                if address == nil, await relay(wire, id: id, destination: peer) {
-                    routes.append("LAN Relay")
-                } else {
-                    guard transferAllowed() else { break }
-                    guard let cloud else { throw error }
-                    try await cloud.put(wire, peer.box, id)
-                    routes.append("Cloud")
-                }
-                state = .relayed
-            }
-            try library.deliveries.delivered(id, peer: peer, state: state)
-            if let route = routes.last { didSend?(route) }
+            guard let route = try await deliverQueuedWire(wire, id: id, to: peer, at: address, cloud: cloud,
+                                                          acknowledgement: "ack") else { break }
+            try library.deliveries.delivered(id, peer: peer, state: route.state)
+            routes.append(route.rawValue)
+            didSend?(route.rawValue)
         }
         return routes
     }
@@ -724,19 +733,8 @@ final class Exchange {
     func flushTerminalReceipts(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil) async throws {
         for receipt in try library.deliveries.terminalReceipts(to: peer) {
             guard transferAllowed() else { return }
-            do {
-                try await sendLAN(receipt.wire, id: receipt.id, to: peer, at: address, purpose: "terminal-receipt-ack")
-            } catch {
-                guard transferAllowed() else { return }
-                if address == nil, await relay(receipt.wire, id: receipt.id, destination: peer) {
-                    try library.deliveries.removeTerminalReceipt(receipt.id, to: peer)
-                    continue
-                } else {
-                    guard transferAllowed() else { return }
-                    guard let cloud else { throw error }
-                    try await cloud.put(receipt.wire, peer.box, receipt.id)
-                }
-            }
+            guard try await deliverQueuedWire(receipt.wire, id: receipt.id, to: peer, at: address, cloud: cloud,
+                                              acknowledgement: "terminal-receipt-ack") != nil else { return }
             try library.deliveries.removeTerminalReceipt(receipt.id, to: peer)
         }
     }
