@@ -124,7 +124,7 @@ import Network
                     #else
                     self?.recordPhoneRoute(route)
                     if ClipRelayPreferences.defaults.bool(forKey: "phone.syncSound") { AudioServicesPlaySystemSound(1057) }
-                    if UIApplication.shared.applicationState == .active, !ClipRelayPreferences.historyLocked {
+                    if UIApplication.shared.applicationState == .active, !ClipRelayPreferences.phoneHistoryLock.isEnabled() {
                         self?.showPhoneToast(ClipRelayPreferences.localized("Received"), clipID: clipID)
                     }
                     #endif
@@ -213,7 +213,7 @@ import Network
         let settings = ClipRelayPreferences.defaults
         let key = ClipRelayPreferences.phoneCaptureKey
         let state = UIApplication.shared.applicationState
-        guard manually || ClipRelayPreferences.phoneCapturesClipboard, !readingPhoneClipboard,
+        guard manually || ClipRelayPreferences.phoneCapture.isEnabled(), !readingPhoneClipboard,
               manually ? state != .background : state == .active else { return }
         let board = UIPasteboard.general
         let version = board.changeCount
@@ -258,7 +258,7 @@ import Network
                 result = .failure(error)
             }
             guard !Task.isCancelled, board.changeCount == version,
-                  manually || (!ClipRelayPreferences.paused && ClipRelayPreferences.phoneCapturesClipboard) else { return }
+                  manually || (!ClipRelayPreferences.paused && ClipRelayPreferences.phoneCapture.isEnabled()) else { return }
             do {
                 saved.append(contentsOf: try save([result.get()]))
             } catch {
@@ -318,7 +318,7 @@ import Network
 
     private func retryPhoneSync() {
         guard UIApplication.shared.applicationState == .active, !peers.isEmpty, !ClipRelayPreferences.paused,
-              ClipRelayPreferences.defaults.object(forKey: "phone.retry") as? Bool ?? true else { return }
+              ClipRelayPreferences.phoneReconnectSync.isEnabled() else { return }
         if busy { phoneSendRequested = true }
         else { Task { await syncConfigured(quietly: true) } }
     }
@@ -327,11 +327,11 @@ import Network
     @discardableResult func save(_ clips: [Clip]) throws -> Set<String> {
         guard let library else { throw RelayFailure.storage }
         #if os(macOS)
-        let send = macPauseUntil == nil && (clipboardSettings.object(forKey: "clipboard.sendAutomatically") as? Bool ?? true)
+        let send = macPauseUntil == nil && ClipRelayPreferences.macAutoSend.isEnabled(in: clipboardSettings)
         let ids = try library.saveCopies(clips, source: "Local", sendToPeers: send, privateToDevice: !send)
         if send { syncRequested = true }
         #else
-        let send = ClipRelayPreferences.defaults.bool(forKey: "phone.autoSend") && !ClipRelayPreferences.paused
+        let send = ClipRelayPreferences.phoneAutoSend.isEnabled() && !ClipRelayPreferences.paused
         let ids = try library.saveCopies(clips, source: "Local", sendToPeers: send, privateToDevice: !send)
         if send, let transfer, !peers.isEmpty, !ids.isEmpty {
             startNetworking()
@@ -492,13 +492,13 @@ import Network
         let clipboard = NSPasteboard.general
         guard let version = newClipboardVersion(in: clipboard) else { return }
         let settings = clipboardSettings
-        guard (settings.object(forKey: "clipboard.captureAutomatically") as? Bool ?? true),
+        guard ClipRelayPreferences.macCapture.isEnabled(in: settings),
               version != lastWrittenClipboard, !IsSecureEventInputEnabled() else { return }
         let source = NSWorkspace.shared.frontmostApplication
         if let bundle = source?.bundleIdentifier {
             guard !ClipboardExclusions.excludes(bundle, settings: settings) else { return }
         }
-        let sendToPeers = settings.object(forKey: "clipboard.sendAutomatically") as? Bool ?? true
+        let sendToPeers = ClipRelayPreferences.macAutoSend.isEnabled(in: settings)
         do {
             try recordClipboardCopies(in: clipboard, source: source?.localizedName ?? "Local", sendToPeers: sendToPeers)
         } catch RelayFailure.invalid {
@@ -525,7 +525,7 @@ import Network
     }
 
     private var retriesMacSync: Bool {
-        clipboardSettings.object(forKey: "clipboard.flushOnReconnect") as? Bool ?? true
+        ClipRelayPreferences.macReconnectSync.isEnabled(in: clipboardSettings)
     }
 
     private func syncIfDue() {

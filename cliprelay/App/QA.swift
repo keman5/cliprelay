@@ -237,7 +237,7 @@ enum QA {
                     let defaults = ClipRelayPreferences.defaults
                     let name = UserDefaults.argumentDomain
                     let original = defaults.volatileDomain(forName: name)
-                    defaults.setVolatileDomain(original.merging(["phone.autoSend": true, Cloud.enabledKey: false,
+                    defaults.setVolatileDomain(original.merging([ClipRelayPreferences.phoneAutoSend.key: true, Cloud.enabledKey: false,
                                                                  "clipboard.pauseUntil": 0]) { _, value in value }, forName: name)
                     defer { defaults.setVolatileDomain(original, forName: name) }
                     try phone.save([.text(freshText)])

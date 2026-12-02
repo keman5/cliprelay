@@ -19,7 +19,7 @@ private final class HistorySnapshotCover: UIView {
 struct Home: View {
     @ObservedObject var model: Model
     @Environment(\.scenePhase) private var phase
-    @AppStorage("phone.historyLock", store: ClipRelayPreferences.defaults) private var locked = false
+    @AppStorage(ClipRelayPreferences.phoneHistoryLock, store: ClipRelayPreferences.defaults) private var locked: Bool
     @State private var unlocked = false
     @State private var authenticating = false
     @State private var lockGeneration = 0

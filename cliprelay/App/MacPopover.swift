@@ -51,8 +51,8 @@ struct MenuContent: View {
     @FocusState private var searching: Bool
     @State private var keyboardNavigation = false
     @AppStorage("mac.menuPreviewsEnabled") private var menuPreviewsEnabled = true
-    @AppStorage("mac.maskSensitive") private var maskSensitive = true
-    @AppStorage("mac.maskCodes") private var maskCodes = false
+    @AppStorage(ClipRelayPreferences.macMaskSensitive) private var maskSensitive: Bool
+    @AppStorage(ClipRelayPreferences.macMaskCodes) private var maskCodes: Bool
     @Environment(\.colorScheme) private var scheme
     private var palette: MacPalette { MacPalette(scheme) }
 

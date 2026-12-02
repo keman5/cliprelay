@@ -90,8 +90,8 @@ struct MacHistory: View {
     @ObservedObject var model: Model
     @Environment(\.colorScheme) private var scheme
     @FocusState private var focused: Field?
-    @AppStorage("mac.maskSensitive") private var maskSensitive = true
-    @AppStorage("mac.maskCodes") private var maskCodes = false
+    @AppStorage(ClipRelayPreferences.macMaskSensitive) private var maskSensitive: Bool
+    @AppStorage(ClipRelayPreferences.macMaskCodes) private var maskCodes: Bool
     @State private var history = MacHistorySession()
     @State private var matches: (request: MacHistorySearch, rows: [Summary])?
     @State private var search = MacHistorySearch()
@@ -707,8 +707,8 @@ struct MacClipDetail: View {
     @State private var clip: Clip?
     @State private var thumbnail: CGImage?
     @State private var confirming = false
-    @AppStorage("mac.maskSensitive") private var maskSensitive = true
-    @AppStorage("mac.maskCodes") private var maskCodes = false
+    @AppStorage(ClipRelayPreferences.macMaskSensitive) private var maskSensitive: Bool
+    @AppStorage(ClipRelayPreferences.macMaskCodes) private var maskCodes: Bool
     @Environment(\.colorScheme) private var scheme
     private var palette: MacPalette { MacPalette(scheme) }
     private var masked: Bool {

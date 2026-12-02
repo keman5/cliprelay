@@ -62,8 +62,8 @@ final class Keyboard: UIInputViewController {
         page = 0
         draft = nil; splitText = nil; expanded = nil; listOffset = .zero
         hint = ""
-        library = hasFullAccess && !ClipRelayPreferences.historyLocked ? try? Library(Library.directory()) : nil
-        if ClipRelayPreferences.historyLocked { hint = localize("Unlock history in ClipRelay") }
+        library = hasFullAccess && !ClipRelayPreferences.phoneHistoryLock.isEnabled() ? try? Library(Library.directory()) : nil
+        if ClipRelayPreferences.phoneHistoryLock.isEnabled() { hint = localize("Unlock history in ClipRelay") }
         switch ClipRelayPreferences.theme {
         case "light": overrideUserInterfaceStyle = .light
         case "dark": overrideUserInterfaceStyle = .dark
@@ -116,7 +116,7 @@ final class Keyboard: UIInputViewController {
     }
 
     private func captureClipboard() async {
-        guard hasFullAccess, !ClipRelayPreferences.historyLocked, let library, !readingClipboard,
+        guard hasFullAccess, !ClipRelayPreferences.phoneHistoryLock.isEnabled(), let library, !readingClipboard,
               ClipRelayPreferences.keyboardCapturesClipboard else { return }
         let pasteboard = UIPasteboard.general
         let version = pasteboard.changeCount
@@ -134,7 +134,7 @@ final class Keyboard: UIInputViewController {
     }
 
     override func paste(itemProviders: [NSItemProvider]) {
-        guard hasFullAccess, !ClipRelayPreferences.historyLocked, let library else { return }
+        guard hasFullAccess, !ClipRelayPreferences.phoneHistoryLock.isEnabled(), let library else { return }
         let pasteboard = UIPasteboard.general
         guard ClipboardPaste.privateTypes.isDisjoint(with: pasteboard.types) else {
             hint = localize("Private clipboard content was skipped")
@@ -153,7 +153,7 @@ final class Keyboard: UIInputViewController {
         }
         let text = try? await ClipboardPaste.keyboardText(providers)
         guard !Task.isCancelled, self.library === library, viewIfLoaded?.window != nil,
-              UIPasteboard.general.changeCount == version, hasFullAccess, !ClipRelayPreferences.historyLocked,
+              UIPasteboard.general.changeCount == version, hasFullAccess, !ClipRelayPreferences.phoneHistoryLock.isEnabled(),
               manually || (!ClipRelayPreferences.paused && ClipRelayPreferences.keyboardCapturesClipboard) else { return }
         ClipRelayPreferences.keyboardPasteboardVersion = version
         guard let text else {
@@ -477,8 +477,8 @@ final class Keyboard: UIInputViewController {
         for record in records {
             let text = expanded == record.id ? (try? library?.clip(record.id).text) : nil
             let title = text ?? record.name
-            let masked = MacHistoryPrivacy.isMasked(title, sensitive: ClipRelayPreferences.defaults.object(forKey: "phone.maskSensitive") as? Bool ?? true,
-                codes: ClipRelayPreferences.defaults.bool(forKey: "phone.maskCodes"), forDetail: expanded == record.id)
+            let masked = MacHistoryPrivacy.isMasked(title, sensitive: ClipRelayPreferences.phoneMaskSensitive.isEnabled(),
+                codes: ClipRelayPreferences.phoneMaskCodes.isEnabled(), forDetail: expanded == record.id)
             let card = itemCard(id: record.id, title: masked ? "••••••" : title, kind: record.kind,
                                 device: record.sourceDevice, select: { $0.select(record) })
             let addPhrase: (Keyboard) -> Void = { k in
@@ -712,7 +712,7 @@ final class Keyboard: UIInputViewController {
         }
     }
     private func select(_ r:Summary) {
-        guard let library, !ClipRelayPreferences.historyLocked else { return }
+        guard let library, !ClipRelayPreferences.phoneHistoryLock.isEnabled() else { return }
         do {
             func paste(_ clip: Clip) throws {
                 if clip.kind == "Text", let text = clip.text { textDocumentProxy.insertText(text); return }

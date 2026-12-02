@@ -58,7 +58,7 @@ struct MacWorkspace: View {
     @State private var page: Page
     @Binding private var requestedPage: Page?
     @State private var keyboardNavigation = false
-    @AppStorage("clipboard.sendAutomatically") private var automaticSend = true
+    @AppStorage(ClipRelayPreferences.macAutoSend) private var automaticSend: Bool
     @Environment(\.colorScheme) private var scheme
     private var palette: MacPalette { MacPalette(scheme) }
 

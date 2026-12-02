@@ -20,9 +20,9 @@ struct PhoneHistory: View {
     @State private var detail: Summary?
     @State private var shareURL: URL?
     @State private var filters = false
-    @AppStorage("phone.maskSensitive", store: ClipRelayPreferences.defaults) private var sensitive = true
-    @AppStorage("phone.maskCodes", store: ClipRelayPreferences.defaults) private var codes = false
-    @AppStorage("phone.foregroundCapture", store: ClipRelayPreferences.defaults) private var capture = false
+    @AppStorage(ClipRelayPreferences.phoneMaskSensitive, store: ClipRelayPreferences.defaults) private var sensitive: Bool
+    @AppStorage(ClipRelayPreferences.phoneMaskCodes, store: ClipRelayPreferences.defaults) private var codes: Bool
+    @AppStorage(ClipRelayPreferences.phoneCapture, store: ClipRelayPreferences.defaults) private var capture: Bool
 
     private struct Search: Equatable { let text: String; let revision: Int }
     private func device(_ row: Summary) -> String {
@@ -343,7 +343,7 @@ private struct PhoneDetail: View {
     @State private var file: URL?
     @State private var previewImage: CGImage?
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("phone.maskCodes", store: ClipRelayPreferences.defaults) private var codes = false
+    @AppStorage(ClipRelayPreferences.phoneMaskCodes, store: ClipRelayPreferences.defaults) private var codes: Bool
     var body: some View {
         NavigationStack {
             List {

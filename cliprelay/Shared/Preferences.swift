@@ -1,6 +1,38 @@
 import Foundation
 
 enum ClipRelayPreferences {
+    struct Toggle {
+        let key: String
+        let defaultValue: Bool
+
+        fileprivate init(_ key: String, defaultValue: Bool = false) {
+            self.key = key
+            self.defaultValue = defaultValue
+        }
+
+        func isEnabled(in store: UserDefaults = ClipRelayPreferences.defaults) -> Bool {
+            if defaultValue { return store.object(forKey: key) as? Bool ?? true }
+            return store.bool(forKey: key)
+        }
+    }
+
+    static let macCapture = Toggle("clipboard.captureAutomatically", defaultValue: true)
+    static let macAutoSend = Toggle("clipboard.sendAutomatically", defaultValue: true)
+    static let macReconnectSync = Toggle("clipboard.flushOnReconnect", defaultValue: true)
+    static let phoneReconnectSync = Toggle("phone.retry", defaultValue: true)
+    static let phoneAutoSend = Toggle("phone.autoSend")
+    static let phoneCapture = Toggle("phone.foregroundCapture")
+    static let phoneDiscovery = Toggle("phone.discovery", defaultValue: true)
+    static let macDiscovery = Toggle("mac.lanDiscovery", defaultValue: true)
+    static let phoneMaskSensitive = Toggle("phone.maskSensitive", defaultValue: true)
+    static let phoneMaskCodes = Toggle("phone.maskCodes")
+    static let macMaskSensitive = Toggle("mac.maskSensitive", defaultValue: true)
+    static let macMaskCodes = Toggle("mac.maskCodes")
+    static let lanForwarding = Toggle("relay.lanForwarding")
+    static let publishDirectory = Toggle("relay.publishDirectory")
+    static let phoneHistoryLock = Toggle("phone.historyLock")
+    static let macHistoryLock = Toggle("mac.requireBiometrics")
+
     static let locales = ["en", "zh-Hans", "zh-Hant", "ja", "ko", "de", "fr", "es"]
     static let defaults: UserDefaults = {
         #if os(iOS)
@@ -24,11 +56,10 @@ enum ClipRelayPreferences {
     #if os(iOS)
     static let phoneCaptureKey = "phone.captureVersion"
     static let keyboardCaptureKey = "keyboard.pasteboardVersion"
-    static var phoneCapturesClipboard: Bool { defaults.bool(forKey: "phone.foregroundCapture") }
 
     static func setPhoneCapture(_ enabled: Bool, version: Int) {
         defaults.set(version, forKey: phoneCaptureKey)
-        defaults.set(enabled, forKey: "phone.foregroundCapture")
+        defaults.set(enabled, forKey: phoneCapture.key)
     }
 
     static func updateCaptureBaselines(version: Int, pausing: Bool, store: UserDefaults = defaults) {
@@ -47,12 +78,11 @@ enum ClipRelayPreferences {
         return true
     }
     #endif
-    static var historyLocked: Bool { defaults.bool(forKey: "phone.historyLock") }
     static var discoveryEnabled: Bool {
         #if os(macOS)
-        defaults.object(forKey: "mac.lanDiscovery") as? Bool ?? true
+        macDiscovery.isEnabled()
         #else
-        defaults.object(forKey: "phone.discovery") as? Bool ?? true
+        phoneDiscovery.isEnabled()
         #endif
     }
 

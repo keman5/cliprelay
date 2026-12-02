@@ -51,9 +51,9 @@ final class Exchange {
     var didUpdateDelivery: (() -> Void)?
     var didDiscover: ((Set<String>) -> Void)?
     init(_ library: Library, _ me: Identity, mode: Mode = .legacy, forwardingAllowed: @escaping () -> Bool = {
-        UserDefaults.standard.bool(forKey: "relay.lanForwarding")
+        ClipRelayPreferences.lanForwarding.isEnabled(in: .standard)
     }, directoryAllowed: @escaping () -> Bool = {
-        UserDefaults.standard.bool(forKey: "relay.publishDirectory")
+        ClipRelayPreferences.publishDirectory.isEnabled(in: .standard)
     }, transferAllowed: @escaping () -> Bool = { true }) {
         self.library = library
         self.me = me

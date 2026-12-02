@@ -75,14 +75,14 @@ struct PhonePrivacyStorage: View {
     enum Group { case sync, privacy, storage }
     @ObservedObject var model: Model
     let group: Group
-    @AppStorage("phone.historyLock", store: ClipRelayPreferences.defaults) private var locked = false
-    @AppStorage("phone.maskSensitive", store: ClipRelayPreferences.defaults) private var sensitive = true
-    @AppStorage("phone.maskCodes", store: ClipRelayPreferences.defaults) private var codes = false
+    @AppStorage(ClipRelayPreferences.phoneHistoryLock, store: ClipRelayPreferences.defaults) private var locked: Bool
+    @AppStorage(ClipRelayPreferences.phoneMaskSensitive, store: ClipRelayPreferences.defaults) private var sensitive: Bool
+    @AppStorage(ClipRelayPreferences.phoneMaskCodes, store: ClipRelayPreferences.defaults) private var codes: Bool
     @AppStorage("phone.retentionHours", store: ClipRelayPreferences.defaults) private var retention = 0
-    @AppStorage("phone.autoSend", store: ClipRelayPreferences.defaults) private var autoSend = false
-    @AppStorage("phone.foregroundCapture", store: ClipRelayPreferences.defaults) private var capture = false
-    @AppStorage("phone.discovery", store: ClipRelayPreferences.defaults) private var discovery = true
-    @AppStorage("phone.retry", store: ClipRelayPreferences.defaults) private var retry = true
+    @AppStorage(ClipRelayPreferences.phoneAutoSend, store: ClipRelayPreferences.defaults) private var autoSend: Bool
+    @AppStorage(ClipRelayPreferences.phoneCapture, store: ClipRelayPreferences.defaults) private var capture: Bool
+    @AppStorage(ClipRelayPreferences.phoneDiscovery, store: ClipRelayPreferences.defaults) private var discovery: Bool
+    @AppStorage(ClipRelayPreferences.phoneReconnectSync, store: ClipRelayPreferences.defaults) private var retry: Bool
     @AppStorage("phone.syncSound", store: ClipRelayPreferences.defaults) private var sound = false
     @State private var exporting = false
     @State private var file: URL?

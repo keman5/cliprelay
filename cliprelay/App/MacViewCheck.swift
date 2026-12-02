@@ -119,7 +119,7 @@ enum MacViewCheck {
     @MainActor private static func checkMenuImage(in root: URL, window: NSWindow) throws {
         let defaults = UserDefaults.standard
         let oldArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-        defaults.setVolatileDomain(oldArguments.merging([MacHistoryAuthentication.preference: false]) { _, new in new },
+        defaults.setVolatileDomain(oldArguments.merging([MacHistoryAuthentication.preference.key: false]) { _, new in new },
                                    forName: UserDefaults.argumentDomain)
         defer { defaults.setVolatileDomain(oldArguments, forName: UserDefaults.argumentDomain) }
         let library = try Library(root)
@@ -360,7 +360,7 @@ enum MacViewCheck {
     @MainActor private static func checkMenuResize(_ model: Model, in window: NSWindow) throws {
         let defaults = UserDefaults.standard
         let oldArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-        defaults.setVolatileDomain(oldArguments.merging([MacHistoryAuthentication.preference: false]) { _, new in new },
+        defaults.setVolatileDomain(oldArguments.merging([MacHistoryAuthentication.preference.key: false]) { _, new in new },
                                    forName: UserDefaults.argumentDomain)
         defer { defaults.setVolatileDomain(oldArguments, forName: UserDefaults.argumentDomain) }
         let screen = CGRect(x: -1600, y: 30, width: 1600, height: 860)
@@ -608,7 +608,7 @@ enum MacViewCheck {
     @MainActor private static func checkMenuKeyboardAndToast(in root: URL) throws {
         let defaults = UserDefaults.standard
         let oldArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-        defaults.setVolatileDomain(oldArguments.merging([MacHistoryAuthentication.preference: false]) { _, new in new },
+        defaults.setVolatileDomain(oldArguments.merging([MacHistoryAuthentication.preference.key: false]) { _, new in new },
                                    forName: UserDefaults.argumentDomain)
         defer { defaults.setVolatileDomain(oldArguments, forName: UserDefaults.argumentDomain) }
         let model = Model()
@@ -854,7 +854,7 @@ enum MacViewCheck {
     @MainActor private static func checkMenuPaste(in root: URL) throws {
         let defaults = UserDefaults.standard
         let oldArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-        defaults.setVolatileDomain(oldArguments.merging([MacHistoryAuthentication.preference: false]) { _, new in new },
+        defaults.setVolatileDomain(oldArguments.merging([MacHistoryAuthentication.preference.key: false]) { _, new in new },
                                    forName: UserDefaults.argumentDomain)
         defer { defaults.setVolatileDomain(oldArguments, forName: UserDefaults.argumentDomain) }
         let model = Model()
@@ -1088,12 +1088,12 @@ enum MacViewCheck {
         let previous = defaults.volatileDomain(forName: domain)
         defer { defaults.setVolatileDomain(previous, forName: domain) }
         var overrides = previous
-        overrides["clipboard.sendAutomatically"] = false
+        overrides[ClipRelayPreferences.macAutoSend.key] = false
         defaults.setVolatileDomain(overrides, forName: domain)
         try model.save([.text("Local only")])
         guard try library.sharedSends(peer).isEmpty else { throw RelayFailure.invalid }
 
-        overrides["clipboard.sendAutomatically"] = true
+        overrides[ClipRelayPreferences.macAutoSend.key] = true
         defaults.setVolatileDomain(overrides, forName: domain)
         let outgoing = Clip.text("Sync to paired devices")
         try model.save([outgoing])
@@ -1105,7 +1105,7 @@ enum MacViewCheck {
         let suite = "cliprelay.qa.pause.\(UUID())"
         guard let settings = UserDefaults(suiteName: suite) else { throw RelayFailure.invalid }
         defer { settings.removePersistentDomain(forName: suite) }
-        settings.set(true, forKey: "clipboard.sendAutomatically")
+        settings.set(true, forKey: ClipRelayPreferences.macAutoSend.key)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let library = try Library(root)

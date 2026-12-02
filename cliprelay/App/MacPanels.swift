@@ -310,7 +310,7 @@ struct MacSettingsCard<Content: View>: View {
 }
 
 struct MacHistoryGate<Content: View>: View {
-    @AppStorage(MacHistoryAuthentication.preference) private var required = false
+    @AppStorage(MacHistoryAuthentication.preference) private var required: Bool
     @State private var unlocked = false
     @State private var authenticating = false
     @State private var error = ""
@@ -378,15 +378,15 @@ struct MacSettingsPanel: View {
     @AppStorage("mac.playSyncSound") private var sound = false
     @AppStorage("mac.shortcutKeyCode") private var keyCode = MacMenuShortcut.defaultKeyCode
     @AppStorage("mac.shortcutModifiers") private var modifiers = MacMenuShortcut.defaultModifiers
-    @AppStorage("clipboard.captureAutomatically") private var capture = true
-    @AppStorage("clipboard.sendAutomatically") private var send = true
-    @AppStorage("clipboard.flushOnReconnect") private var flush = true
-    @AppStorage("mac.lanDiscovery") private var discover = true
+    @AppStorage(ClipRelayPreferences.macCapture) private var capture: Bool
+    @AppStorage(ClipRelayPreferences.macAutoSend) private var send: Bool
+    @AppStorage(ClipRelayPreferences.macReconnectSync) private var flush: Bool
+    @AppStorage(ClipRelayPreferences.macDiscovery) private var discover: Bool
     @AppStorage(Cloud.enabledKey) private var relay = false
     @AppStorage(Cloud.addressKey) private var address = Cloud.defaultAddress
-    @AppStorage("mac.maskSensitive") private var maskSensitive = true
-    @AppStorage("mac.maskCodes") private var maskCodes = false
-    @AppStorage(MacHistoryAuthentication.preference) private var biometrics = false
+    @AppStorage(ClipRelayPreferences.macMaskSensitive) private var maskSensitive: Bool
+    @AppStorage(ClipRelayPreferences.macMaskCodes) private var maskCodes: Bool
+    @AppStorage(MacHistoryAuthentication.preference) private var biometrics: Bool
     @AppStorage("mac.historyRetentionHours") private var retentionHours = 0
     @State private var credential = ""
     @State private var testing = false

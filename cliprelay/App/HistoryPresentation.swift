@@ -87,16 +87,16 @@ extension Summary {
 
 enum MacHistoryAuthentication {
     #if os(macOS)
-    static let preference = "mac.requireBiometrics"
+    static let preference = ClipRelayPreferences.macHistoryLock
     static let policy = LAPolicy.deviceOwnerAuthenticationWithBiometrics
     #else
-    static let preference = "phone.historyLock"
+    static let preference = ClipRelayPreferences.phoneHistoryLock
     static let policy = LAPolicy.deviceOwnerAuthentication
     #endif
 
     @MainActor static func verify(
         _ reason: String,
-        required: Bool = ClipRelayPreferences.defaults.bool(forKey: preference),
+        required: Bool = preference.isEnabled(),
         evaluate: (String) async throws -> Bool = { reason in
             try await LAContext().evaluatePolicy(policy, localizedReason: reason)
         }

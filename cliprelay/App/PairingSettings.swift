@@ -59,8 +59,8 @@ struct PairingSettings: View {
     var showInvitation = false
     var selectedNearbyService: String? = nil
     @Environment(\.openURL) private var openURL
-    @AppStorage("relay.lanForwarding") private var forwarding = false
-    @AppStorage("relay.publishDirectory") private var publishDirectory = false
+    @AppStorage(ClipRelayPreferences.lanForwarding) private var forwarding: Bool
+    @AppStorage(ClipRelayPreferences.publishDirectory) private var publishDirectory: Bool
     @State private var card: PairingCard?
     @State private var waiting: PendingPairing?
     @State private var approvalCode: String?
@@ -78,7 +78,7 @@ struct PairingSettings: View {
     #endif
     @State private var scanning = false
     #if os(macOS)
-    @AppStorage("clipboard.sendAutomatically") private var sendAutomatically = true
+    @AppStorage(ClipRelayPreferences.macAutoSend) private var sendAutomatically: Bool
     #endif
     @State private var pairedPeer: Peer?
     @State private var now = Date.now

@@ -25,7 +25,7 @@ flowchart LR
 | 原生历史与缓存 | `Shared/Library.swift` 管理 SQLite 事务、迁移、排序、暂存和读缓存。所有手动写事务经私有 `withWriteTransaction` 执行。App、键盘、分享扩展可各自打开同一 iOS App Group 库。 `Archive.swift` 负责备份格式。 | `App/QA.swift` 和 `App/MacViewCheck.swift` |
 | 原生协议与设备身份 | `Shared/Wire.swift` 拥有条目、配对与加密信封的数据契约。身份与中继凭据分别用 Keychain 保存。 | `scripts/verify.mjs`、`--network-qa` |
 | 原生传输与失败恢复 | `Shared/Transport.swift` 的 `Exchange` 运行局域网发现、配对、接力和回执。 `Shared/Cloud.swift` 拥有 HTTPS 中继、配置与凭据。 `Library` 保留待发送工作。应用与扩展各自决定何时触发同步。 | `scripts/verify.mjs --local-only` 或 `--duplex-only` |
-| 原生权限与偏好 | 系统粘贴板、局域网、相机和键盘授权由系统控制。 `project.yml` 定义 iOS App Group 标识，`Shared/AppGroup.swift` 为运行时解析该配置。 `ClipRelayPreferences` 提供共享的 UserDefaults 存储和部分业务规则。 | `--keyboard-setup-qa`、`--history-ui-qa` |
+| 原生权限与偏好 | 系统粘贴板、局域网、相机和键盘授权由系统控制。 `project.yml` 定义 iOS App Group 标识，`Shared/AppGroup.swift` 为运行时解析该配置。 `ClipRelayPreferences` 定义采集、历史隐私、发现与同步开关的键及默认值。SwiftUI 和后台逻辑共用这些定义。 | `--keyboard-setup-qa`、`--history-ui-qa` |
 | 密文中继 | `cliprelay/cloud/relay.js` 处理 HTTP 和投递、读取授权。R2 拥有过期密文。 `cliprelay/cloud/wrangler.jsonc` 定义绑定。 | `cliprelay/cloud/deploy.sh`、`scripts/verify-cloud.mjs` |
 | 发布与工具 | `cliprelay/project.yml` 定义原生 target、签名和 Bundle ID。根目录 `scripts/build.sh` 是原生构建入口。项目内 `cliprelay/build.sh` 实现本地构建。 | 浏览器与 Apple 测试在后台执行 |
 
