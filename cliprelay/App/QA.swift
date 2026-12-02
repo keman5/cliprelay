@@ -526,7 +526,7 @@ enum QA {
                   row.id == old.id.uuidString, row.name == old.name, row.pinned,
                   row.source == "Legacy", row.sourceDevice == nil,
                   try library.clip(row.id).bytes == old.bytes,
-                  try library.phrases().map(\.text) == [old.name] else { throw RelayFailure.invalid }
+                  try library.phrases.list().map(\.text) == [old.name] else { throw RelayFailure.invalid }
         }
         print("PASS original database migrates clip and phrase once without assigning an unrecorded source")
     }
@@ -640,10 +640,40 @@ enum QA {
             throw RelayFailure.invalid
         } catch RelayFailure.storage {
             guard try library.existingHistoryIDs() == ids,
-                  try library.phraseCount() == 0,
+                  try library.phrases.count() == 0,
                   try library.usage().historyBytes == usage.historyBytes else { throw RelayFailure.invalid }
         }
         print("PASS history capacity protects pinned, queued, and cached clips and rolls back oversized archives")
+    }
+
+    static func testPhraseStore(in dir: URL) throws {
+        let writer = try Library(dir)
+        let reader = try Library(dir)
+        let fixture = try SQLiteConnection(dir.appendingPathComponent(Library.databaseFilename), readOnly: false)
+        try fixture.run("""
+            WITH RECURSIVE slots(rank) AS (
+                SELECT 1 UNION ALL SELECT rank + 1 FROM slots WHERE rank < 1000
+            )
+            INSERT INTO phrases(id,body,code,folder,rank)
+            SELECT printf('00000000-0000-0000-0000-%012x', rank), 'Phrase ' || rank, '', '', rank FROM slots
+            """)
+        let last = try reader.phrases.page(index: Int.max, pageSize: 30)
+        guard last.count == 1000, last.index == 33, last.rows.count == 10,
+              var edited = last.rows.last else { throw RelayFailure.invalid }
+        do {
+            try writer.phrases.save(SavedPhrase(text: "No remaining slot"))
+            throw RelayFailure.invalid
+        } catch RelayFailure.storage {}
+        edited.text = "Edited at capacity"
+        edited.code = "cap"
+        try writer.phrases.save(edited)
+        try writer.phrases.moveToFirst(edited.id)
+        guard try reader.phrases.list().first == edited, try reader.phrases.list(code: "cap") == [edited],
+              try writer.importArchive([], phrases: [edited]) == 0 else { throw RelayFailure.invalid }
+        try writer.phrases.delete(edited.id)
+        let updated = try reader.phrases.page(index: last.index, pageSize: 30)
+        guard updated.count == 999, updated.index == 33, updated.rows.count == 9 else { throw RelayFailure.invalid }
+        print("PASS phrase page snapshots, capacity, editing, ordering and archive replay")
     }
 
     static func testHistoryDuplicates(in dir: URL) throws {

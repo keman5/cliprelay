@@ -80,7 +80,7 @@ enum ClipArchive {
 
     static func export(_ library: Library, password: String, to url: URL) throws {
         let records = try library.archiveIDs()
-        let phrases = Array(try library.phrases(limit: 1000).reversed())
+        let phrases = Array(try library.phrases.list(limit: PhraseStore.capacity).reversed())
         let count = records.count + phrases.count
         guard count <= maximumRecords else { throw Failure.invalid }
         var salt = Data(count: 16)
@@ -163,7 +163,7 @@ enum ClipArchive {
                   seen.insert(record.clip.id).inserted else { throw Failure.invalid }
             if let phrase = record.phrase {
                 try phrase.validate()
-                guard phrase.id == record.clip.id, phrase.text == record.clip.text, contents.phrases.count < 1000 else { throw Failure.invalid }
+                guard phrase.id == record.clip.id, phrase.text == record.clip.text, contents.phrases.count < PhraseStore.capacity else { throw Failure.invalid }
                 contents.phrases.append(phrase)
             } else { contents.records.append(record) }
         }
@@ -234,13 +234,13 @@ extension ClipArchive {
         let url = scratch.appendingPathComponent("check.clipnote")
         let password = "backup-QA"
         let phrase = SavedPhrase(text: "下次见", code: "xcj", folder: "问候")
-        try source.savePhrase(phrase)
+        try source.phrases.save(phrase)
         let other = SavedPhrase(text: "稍后联系")
-        try source.savePhrase(other)
-        try source.movePhraseFirst(phrase.id)
-        guard try source.phrases().first == phrase,
-              (try? source.savePhrase(SavedPhrase(text: String(repeating: "字", count: 501)))) == nil else { throw RelayFailure.invalid }
-        try source.deletePhrase(other.id)
+        try source.phrases.save(other)
+        try source.phrases.moveToFirst(phrase.id)
+        guard try source.phrases.list().first == phrase,
+              (try? source.phrases.save(SavedPhrase(text: String(repeating: "字", count: 501)))) == nil else { throw RelayFailure.invalid }
+        try source.phrases.delete(other.id)
         try export(source, password: password, to: url)
         do {
             _ = try read(url, password: "wrong")
@@ -249,13 +249,13 @@ extension ClipArchive {
         let contents = try read(url, password: password)
         let records = contents.records.map { ($0.clip, $0.source, $0.pinned) }
         guard try target.importArchive(records, phrases: contents.phrases) == 2,
-              try target.phrases(code: "xcj") == [phrase],
+              try target.phrases.list(code: "xcj") == [phrase],
               try target.clip(clip.id.uuidString).bytes == clip.bytes,
               try target.page().first?.pinned == true else { throw RelayFailure.invalid }
         var edited = phrase; edited.text = "本机修改"
-        try target.savePhrase(edited)
+        try target.phrases.save(edited)
         guard try target.importArchive(records, phrases: contents.phrases) == 0,
-              try target.phrases() == [edited] else { throw RelayFailure.invalid }
+              try target.phrases.list() == [edited] else { throw RelayFailure.invalid }
         let stream = try FileHandle(forWritingTo: url)
         let end = try stream.seekToEnd()
         try stream.truncate(atOffset: end - 1)

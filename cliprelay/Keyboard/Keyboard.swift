@@ -231,7 +231,7 @@ final class Keyboard: UIInputViewController {
     }
     private func clearQuery() {query="";candidatePage=0}
     private func options()->[String] {
-        var result = draft == nil && !query.isEmpty ? ((try? library?.phrases(limit: 4, code: query)) ?? []).map(\.text) : []
+        var result = draft == nil && !query.isEmpty ? ((try? library?.phrases.list(limit: 4, code: query)) ?? []).map(\.text) : []
         result += phrases[query] ?? []
         result += (dictionary[query] ?? "").map(String.init)
         if result.isEmpty && !query.isEmpty {
@@ -463,10 +463,11 @@ final class Keyboard: UIInputViewController {
         let records: [Summary]
         let saved: [SavedPhrase]
         if pinnedOnly {
-            count = (try? library?.phraseCount()) ?? 0
-            page = min(page, max(0, (count - 1) / pageSize))
+            let phrases = try? library?.phrases.page(index: page, pageSize: pageSize)
+            count = phrases?.count ?? 0
+            page = phrases?.index ?? 0
             records = []
-            saved = (try? library?.phrases(offset: page * pageSize, limit: pageSize)) ?? []
+            saved = phrases?.rows ?? []
         } else {
             let history = try? library?.keyboardHistoryPage(kind: filter, index: page)
             count = history?.count ?? 0
@@ -476,7 +477,8 @@ final class Keyboard: UIInputViewController {
         }
         let caption = UILabel()
         caption.textAlignment = .center; caption.textColor = muted; caption.font = .systemFont(ofSize: 11)
-        caption.text = hint.isEmpty ? String(format: localize("Item capacity"), count, max(1000,count)) : hint
+        let capacity = pinnedOnly ? PhraseStore.capacity : HistoryCapacity.recentLimit
+        caption.text = hint.isEmpty ? String(format: localize("Item capacity"), count, max(capacity, count)) : hint
         stack.addArrangedSubview(caption)
         caption.heightAnchor.constraint(equalToConstant: 17).isActive = true
         let scroll = UIScrollView(), lines = UIStackView()
@@ -527,13 +529,13 @@ final class Keyboard: UIInputViewController {
         for phrase in saved {
             let id = phrase.id.uuidString
             let card = itemCard(id: id, title: phrase.text, select: { $0.insert(phrase.text) })
-            let firstAction: (Keyboard) -> Void = { k in k.page = 0; k.listOffset = .zero; k.change { try k.library?.movePhraseFirst(phrase.id) } }
+            let firstAction: (Keyboard) -> Void = { k in k.page = 0; k.listOffset = .zero; k.change { try k.library?.phrases.moveToFirst(phrase.id) } }
             let wrapper = swipeCard(card, first: ("Edit", "pencil", { $0.startDraft(phrase, editing: true) }),
                 pin: ("Move to first","pin"), canAdd: true, pinAction: firstAction,
-                delete: { k in k.change { try k.library?.deletePhrase(phrase.id) } })
+                delete: { k in k.change { try k.library?.phrases.delete(phrase.id) } })
             if expanded == id {
                 let edit = action("Edit", "pencil") { $0.startDraft(phrase, editing: true) }
-                let first = action("Move to first", "arrow.up.to.line") { k in k.page = 0; k.listOffset = .zero; k.change { try k.library?.movePhraseFirst(phrase.id) } }
+                let first = action("Move to first", "arrow.up.to.line") { k in k.page = 0; k.listOffset = .zero; k.change { try k.library?.phrases.moveToFirst(phrase.id) } }
                 let remove = action("Delete", "trash") { [weak wrapper] _ in wrapper?.askDelete() }
                 addActions([edit, first, remove], to: card)
             }
@@ -658,7 +660,7 @@ final class Keyboard: UIInputViewController {
             k.commit()
             guard let phrase = k.draft, let library = k.library else { return }
             do {
-                try library.savePhrase(phrase)
+                try library.phrases.save(phrase)
                 k.draft = nil; k.pinnedOnly = true; k.page = 0; k.listOffset = .zero; k.expanded = phrase.id.uuidString; k.hint = ""
             } catch { k.hint = error.localizedDescription }
             k.render()

@@ -8,19 +8,6 @@ struct HubHistoryEntry: Codable, Equatable {
     var captured: Date? = nil
 }
 
-struct SavedPhrase: Identifiable, Codable, Equatable {
-    var id = UUID()
-    var text = ""
-    var code = ""
-    var folder = ""
-    func validate() throws {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= 500,
-              text.utf8.count <= 32_768, code.utf8.count <= 10,
-              code.utf8.allSatisfy({ (97...122).contains($0) }), folder.count <= 32,
-              ![text, folder].contains(where: { $0.utf8.contains(0) }) else { throw RelayFailure.invalid }
-    }
-}
-
 final class Library {
     static let databaseFilename = "history.sqlite"
     let root: URL
@@ -28,6 +15,7 @@ final class Library {
     private typealias Value = SQLiteConnection.Value
     let devices: PeerDirectory
     let deliveries: DeliveryQueue
+    let phrases: PhraseStore
     private let historyReader: HistoryReader
     private let capacity: HistoryCapacity
     static func directory() throws -> URL {
@@ -45,35 +33,13 @@ final class Library {
         historyReader = HistoryReader(database: database)
         capacity = HistoryCapacity(database: database)
         deliveries = DeliveryQueue(database: database)
+        phrases = PhraseStore(database: database)
         devices = PeerDirectory(database: database, deliveries: deliveries)
         try LibrarySchema.prepare(database) { phrase in
-            if (try? phrase.validate()) != nil, try phraseCount() < 1000 { try savePhrase(phrase) }
+            if (try? phrase.validate()) != nil, try phrases.count() < PhraseStore.capacity { try phrases.save(phrase) }
         }
     }
 
-    func phraseCount() throws -> Int {
-        try database.query("SELECT COUNT(*) FROM phrases") { Int(sqlite3_column_int($0,0)) }.first ?? 0
-    }
-    func phrases(offset: Int = 0, limit: Int = 30, code: String = "") throws -> [SavedPhrase] {
-        try database.query("SELECT id,body,code,folder FROM phrases WHERE ?='' OR code=? ORDER BY rank DESC,id LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER)",
-                  [.text(code), .text(code), .text(String(limit)), .text(String(offset))]) { row in
-            SavedPhrase(id: UUID(uuidString: SQLiteColumn.text(row,0))!, text: SQLiteColumn.text(row,1), code: SQLiteColumn.text(row,2), folder: SQLiteColumn.text(row,3))
-        }
-    }
-    func savePhrase(_ p: SavedPhrase) throws {
-        try p.validate()
-        let id = p.id.uuidString
-        try database.run("""
-            INSERT INTO phrases(id,body,code,folder,rank) SELECT ?,?,?,?,COALESCE(MAX(rank),0)+1 FROM phrases
-            HAVING COUNT(*)<1000 OR EXISTS(SELECT 1 FROM phrases WHERE id=?)
-            ON CONFLICT(id) DO UPDATE SET body=excluded.body,code=excluded.code,folder=excluded.folder
-            """, [.text(id), .text(p.text), .text(p.code), .text(p.folder), .text(id)])
-        guard try database.query("SELECT 1 FROM phrases WHERE id=?", [.text(id)], {_ in true}).first == true else { throw RelayFailure.storage }
-    }
-    func movePhraseFirst(_ id: UUID) throws {
-        try database.run("UPDATE phrases SET rank=(SELECT MAX(rank)+1 FROM phrases) WHERE id=?", [.text(id.uuidString)])
-    }
-    func deletePhrase(_ id: UUID) throws { try database.run("DELETE FROM phrases WHERE id=?", [.text(id.uuidString)]) }
     struct Usage {
         let entries: Int64, historyBytes: Int64, jobs: Int64, queuedBytes: Int64
     }
@@ -338,11 +304,7 @@ final class Library {
     func importArchive(_ records: [(clip: Clip, source: String, pinned: Bool)], phrases: [SavedPhrase] = [], sendToPeers: Bool = false) throws -> Int {
         return try database.write {
             if sendToPeers, try devices.peers().isEmpty { throw RelayFailure.unauthorized }
-            var added = 0
-            for p in phrases {
-                if try database.query("SELECT 1 FROM phrases WHERE id=?", [.text(p.id.uuidString)], {_ in true}).first == true { continue }
-                try savePhrase(p); added += 1
-            }
+            var added = try self.phrases.importMissing(phrases)
             for (clip, source, pinned) in records {
                 try clip.validate()
                 let id = clip.id.uuidString
