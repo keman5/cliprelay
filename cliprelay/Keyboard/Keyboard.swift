@@ -56,8 +56,8 @@ final class Keyboard: UIInputViewController {
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        clips = ClipRelayPreferences.keyboardStartsWithClipboard
-        chinese = ClipRelayPreferences.defaults.string(forKey: "keyboard.inputLanguage") == "pinyin"
+        clips = ClipRelayPreferences.keyboardStartsWithClipboard.isEnabled()
+        chinese = ClipRelayPreferences.KeyboardInputMode.read() == .pinyin
         numbers = false; shifted = false; symbols = false
         page = 0
         draft = nil; splitText = nil; expanded = nil; listOffset = .zero
@@ -84,7 +84,8 @@ final class Keyboard: UIInputViewController {
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        guard !answerSetupCheck(), hasFullAccess, ClipRelayPreferences.keyboardCapturesClipboard, library != nil else { return }
+        guard !answerSetupCheck(), hasFullAccess, ClipRelayPreferences.keyboardCapturesClipboard.isEnabled(),
+              library != nil else { return }
         clipboardMonitor?.cancel()
         clipboardMonitor = Task { [weak self] in
             while !Task.isCancelled {
@@ -117,7 +118,7 @@ final class Keyboard: UIInputViewController {
 
     private func captureClipboard() async {
         guard hasFullAccess, !ClipRelayPreferences.phoneHistoryLock.isEnabled(), let library, !readingClipboard,
-              ClipRelayPreferences.keyboardCapturesClipboard else { return }
+              ClipRelayPreferences.keyboardCapturesClipboard.isEnabled() else { return }
         let pasteboard = UIPasteboard.general
         let version = pasteboard.changeCount
         let capture = ClipRelayPreferences.ClipboardCapture.keyboard
@@ -154,7 +155,8 @@ final class Keyboard: UIInputViewController {
         let text = try? await ClipboardPaste.keyboardText(providers)
         guard !Task.isCancelled, self.library === library, viewIfLoaded?.window != nil,
               UIPasteboard.general.changeCount == version, hasFullAccess, !ClipRelayPreferences.phoneHistoryLock.isEnabled(),
-              manually || (!ClipRelayPreferences.paused && ClipRelayPreferences.keyboardCapturesClipboard) else { return }
+              manually || (!ClipRelayPreferences.paused && ClipRelayPreferences.keyboardCapturesClipboard.isEnabled())
+        else { return }
         ClipRelayPreferences.ClipboardCapture.keyboard.recordVersion(version)
         guard let text else {
             hint = localize(manually ? "No clipboard content could be read." : "Clipboard could not be read. Tap Paste to add it manually.")
@@ -163,7 +165,7 @@ final class Keyboard: UIInputViewController {
         }
         do {
             let clip = Clip.text(text)
-            let send = !manually && ClipRelayPreferences.keyboardSendsClipboard
+            let send = !manually && ClipRelayPreferences.keyboardSendsClipboard.isEnabled()
             let ids = try library.saveCopies([clip], source: "Keyboard", sendToPeers: send, privateToDevice: !send)
             if send { Task { await ExtensionDelivery.attempt(library, ids: ids) } }
             if manually { pinnedOnly = false; filter = ""; listOffset = .zero }

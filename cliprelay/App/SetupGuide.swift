@@ -3,17 +3,19 @@ import SwiftUI
 import UIKit
 
 struct KeyboardStartupOptions: View {
-    @AppStorage("keyboard.startsWithClipboard", store: ClipRelayPreferences.defaults) private var startsInClipboard = true
-    @AppStorage("keyboard.inputLanguage", store: ClipRelayPreferences.defaults) private var inputLanguage = "english"
+    @AppStorage(ClipRelayPreferences.keyboardStartsWithClipboard, store: ClipRelayPreferences.defaults)
+    private var startsInClipboard: Bool
+    @AppStorage(ClipRelayPreferences.keyboardInputModeKey, store: ClipRelayPreferences.defaults)
+    private var inputMode = ClipRelayPreferences.KeyboardInputMode.english
 
     var body: some View {
         Picker("Keyboard opens to", selection: $startsInClipboard) {
             Text("Clipboard").tag(true)
             Text("Typing").tag(false)
         }
-        Picker("Default input mode", selection: $inputLanguage) {
-            Text("English").tag("english")
-            Text("Chinese Pinyin").tag("pinyin")
+        Picker("Default input mode", selection: $inputMode) {
+            Text("English").tag(ClipRelayPreferences.KeyboardInputMode.english)
+            Text("Chinese Pinyin").tag(ClipRelayPreferences.KeyboardInputMode.pinyin)
         }
     }
 }

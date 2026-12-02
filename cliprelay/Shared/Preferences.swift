@@ -9,6 +9,14 @@ enum ClipRelayPreferences {
         }
     }
 
+    enum KeyboardInputMode: String {
+        case english, pinyin
+
+        static func read(from store: UserDefaults = ClipRelayPreferences.defaults) -> Self {
+            store.string(forKey: keyboardInputModeKey).flatMap(Self.init(rawValue:)) ?? .english
+        }
+    }
+
     struct Toggle {
         let key: String
         let defaultValue: Bool
@@ -44,7 +52,11 @@ enum ClipRelayPreferences {
     static let publishDirectory = Toggle("relay.publishDirectory")
     static let phoneHistoryLock = Toggle("phone.historyLock")
     static let macHistoryLock = Toggle("mac.requireBiometrics")
+    static let keyboardStartsWithClipboard = Toggle("keyboard.startsWithClipboard", defaultValue: true)
+    static let keyboardCapturesClipboard = Toggle("keyboard.capturesClipboard")
+    static let keyboardSendsClipboard = Toggle("keyboard.sendsClipboard")
 
+    static let keyboardInputModeKey = "keyboard.inputLanguage"
     static let themeKey = "ui.theme"
     static let languageKey = "ui.language"
     static let systemLanguage = "system"
@@ -147,21 +159,6 @@ enum ClipRelayPreferences {
         #else
         phoneDiscovery.isEnabled()
         #endif
-    }
-
-    static var keyboardStartsWithClipboard: Bool {
-        get { defaults.object(forKey: "keyboard.startsWithClipboard") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "keyboard.startsWithClipboard") }
-    }
-
-    static var keyboardCapturesClipboard: Bool {
-        get { defaults.bool(forKey: "keyboard.capturesClipboard") }
-        set { defaults.set(newValue, forKey: "keyboard.capturesClipboard") }
-    }
-
-    static var keyboardSendsClipboard: Bool {
-        get { defaults.bool(forKey: "keyboard.sendsClipboard") }
-        set { defaults.set(newValue, forKey: "keyboard.sendsClipboard") }
     }
 
     static func match(_ preferred: [String]) -> String {

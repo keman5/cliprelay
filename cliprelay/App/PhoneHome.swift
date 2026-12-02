@@ -30,8 +30,10 @@ struct Home: View {
     private var theme = ClipRelayPreferences.Theme.system
     @AppStorage("setupGuide.dismissed") private var guideDismissed = false
     @State private var showingGuide = false
-    @AppStorage("keyboard.capturesClipboard", store: ClipRelayPreferences.defaults) private var keyboardCapture = false
-    @AppStorage("keyboard.sendsClipboard", store: ClipRelayPreferences.defaults) private var keyboardSend = false
+    @AppStorage(ClipRelayPreferences.keyboardCapturesClipboard, store: ClipRelayPreferences.defaults)
+    private var keyboardCapture: Bool
+    @AppStorage(ClipRelayPreferences.keyboardSendsClipboard, store: ClipRelayPreferences.defaults)
+    private var keyboardSend: Bool
     @AppStorage(Cloud.addressKey, store: ClipRelayPreferences.defaults) private var address = Cloud.defaultAddress
     @AppStorage(Cloud.enabledKey, store: ClipRelayPreferences.defaults) private var enabled = false
     @State private var credential = ""
