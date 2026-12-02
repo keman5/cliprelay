@@ -69,7 +69,7 @@ final class Share: UIViewController {
             }
             status.text = (accepted + skipped).joined(separator: "\n")
             guard !records.isEmpty else { return }
-            let canSend = try !library.peers().isEmpty
+            let canSend = try !library.devices.peers().isEmpty
             save.isEnabled = true
             send.isEnabled = canSend && !ClipRelayPreferences.paused
         } catch { status.text = error.localizedDescription }
@@ -79,7 +79,7 @@ final class Share: UIViewController {
         guard let library else { return }
         do {
             if shouldSend && ClipRelayPreferences.paused { status.text = localized("已暂停记录与同步"); return }
-            if shouldSend, try library.peers().isEmpty { throw RelayFailure.unauthorized }
+            if shouldSend, try library.devices.peers().isEmpty { throw RelayFailure.unauthorized }
             let ids = try library.saveCopies(records, source: "Share", sendToPeers: shouldSend, privateToDevice: !shouldSend)
             guard shouldSend else {
                 extensionContext?.completeRequest(returningItems: nil)

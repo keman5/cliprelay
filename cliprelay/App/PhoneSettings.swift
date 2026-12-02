@@ -50,7 +50,7 @@ struct PhonePeerInfo: View {
             if model.notice.isEmpty { model.phoneCopyFeedback() }
         }
         if local, let port = model.transfer?.listeningPort { LabeledContent("TCP 端口", value: String(port)) }
-        if let date = try? model.library?.pairingDate(peer) { LabeledContent("Paired", value: date.formatted()) }
+        if let date = try? model.library?.devices.pairingDate(peer) { LabeledContent("Paired", value: date.formatted()) }
         TextField("备注", text: $note).onAppear { note = UserDefaults.standard.string(forKey: "device.note." + peer.id) ?? "" }
             .onChange(of: note) { _, value in UserDefaults.standard.set(value, forKey: "device.note." + peer.id) }
         if !local {

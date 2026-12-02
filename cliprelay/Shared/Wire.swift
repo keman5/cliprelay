@@ -163,6 +163,7 @@ struct MemberDirectory: Codable {
     let nonce: UUID
     let revision: Int64
     let members: [Peer]
+    static let maximumMembers = 12
     static let lease: TimeInterval = 120
 }
 

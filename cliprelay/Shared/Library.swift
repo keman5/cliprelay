@@ -44,6 +44,7 @@ final class Library {
     let root: URL
     private let database: SQLiteConnection
     private typealias Value = SQLiteConnection.Value
+    let devices: PeerDirectory
     let deliveries: DeliveryQueue
     private struct PageKey: Equatable {
         let kind: String, search: String, offset: Int
@@ -64,6 +65,7 @@ final class Library {
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         database = try SQLiteConnection(root.appendingPathComponent("history.sqlite"), readOnly: false)
         deliveries = DeliveryQueue(database: database)
+        devices = PeerDirectory(database: database, deliveries: deliveries)
         try LibrarySchema.prepare(database) { phrase in
             if (try? phrase.validate()) != nil, try phraseCount() < 1000 { try savePhrase(phrase) }
         }
@@ -151,7 +153,7 @@ final class Library {
                 try database.run("INSERT OR IGNORE INTO private_clips VALUES(?)", [.text(id)])
             }
             if let targeted {
-                let allowed = try peers()
+                let allowed = try devices.peers()
                 guard !targeted.peers.isEmpty, targeted.peers.allSatisfy(allowed.contains) else {
                     throw RelayFailure.unauthorized
                 }
@@ -168,7 +170,7 @@ final class Library {
     @discardableResult
     func saveCopies(_ clips: [Clip], source: String, sendToPeers: Bool = false, privateToDevice: Bool = false) throws -> Set<String> {
         return try database.write {
-            let shouldQueue = try sendToPeers && !database.query("SELECT 1 FROM effective_peers LIMIT 1") { _ in true }.isEmpty
+            let shouldQueue = try sendToPeers && devices.hasPeers()
             var saved: Set<String> = []
             for clip in clips {
                 try clip.validate()
@@ -329,7 +331,7 @@ final class Library {
 
     func cacheHubClip(_ clip: Clip, entry: HubHistoryEntry, from hub: Peer) throws {
         try database.write {
-            guard try directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
+            guard try devices.directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
             let id = clip.id.uuidString
             if try database.query("SELECT 1 FROM clips WHERE id=?", [.text(id)], { _ in true }).isEmpty {
                 try clip.validate()
@@ -342,7 +344,7 @@ final class Library {
 
     func applyHubHistory(_ history: [HubHistoryEntry], from hub: Peer) throws {
         try database.write {
-            guard try directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
+            guard try devices.directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
             let positions = try database.query("SELECT id,position FROM hub_history WHERE hub=?", [.text(hub.id)]) {
                 (SQLiteColumn.text($0, 0), sqlite3_column_int64($0, 1))
             }
@@ -386,6 +388,7 @@ final class Library {
         self.root = root
         database = try SQLiteConnection(root.appendingPathComponent("history.sqlite"), readOnly: true)
         deliveries = DeliveryQueue(database: database)
+        devices = PeerDirectory(database: database, deliveries: deliveries)
     }
 
     func history(search: String = "") throws -> [Summary] {
@@ -429,7 +432,7 @@ final class Library {
     }
     func importArchive(_ records: [(clip: Clip, source: String, pinned: Bool)], phrases: [SavedPhrase] = [], sendToPeers: Bool = false) throws -> Int {
         return try database.write {
-            if sendToPeers, try peers().isEmpty { throw RelayFailure.unauthorized }
+            if sendToPeers, try devices.peers().isEmpty { throw RelayFailure.unauthorized }
             var added = 0
             for p in phrases {
                 if try database.query("SELECT 1 FROM phrases WHERE id=?", [.text(p.id.uuidString)], {_ in true}).first == true { continue }
@@ -540,12 +543,6 @@ final class Library {
         cachedPages.removeAll()
     }
 
-    func pairingDate(_ peer: Peer) throws -> Date? {
-        try database.query("SELECT date FROM pairing_dates WHERE peer=?", [.text(peer.id)]) {
-            Date(timeIntervalSince1970: sqlite3_column_double($0, 0))
-        }.first
-    }
-
     func pin(_ id: String) throws {
         try database.run("""
             UPDATE clips SET pinned=1-(SELECT history_pinned FROM clipboard_history
@@ -583,92 +580,13 @@ final class Library {
         try database.run("DELETE FROM hub_history WHERE id=?", [.text(id)])
         try deliveries.removePending(forClip: id)
     }
-    func pair(_ peer: Peer, address: String? = nil) throws {
-        let sql = "INSERT OR REPLACE INTO peers VALUES(?,?)"
-        let values: [Value] = [.text(peer.id), .bytes(try Codec.pack(peer))]
-        guard let address else {
-            try database.run(sql, values)
-            return
-        }
+    func unpair(_ peer: Peer) throws {
         try database.write {
-            try database.run(sql, values)
-            try setLANAddress(address, peer: peer)
-        }
-    }
-    func peers()throws->[Peer] {try database.query("SELECT card FROM effective_peers"){SQLiteColumn.blob($0,0)}.map{try Codec.read(Peer.self,$0)}}
-    func directPeers() throws -> [Peer] {
-        try database.query("SELECT card FROM peers ORDER BY id"){SQLiteColumn.blob($0,0)}.map{try Codec.read(Peer.self,$0)}
-    }
-    func trustedDirectoryDevices() throws -> [Peer] {
-        try database.query("SELECT card FROM peers JOIN trusted_directory_devices ON owner=id ORDER BY id") {
-            SQLiteColumn.blob($0,0)
-        }.map { try Codec.read(Peer.self, $0) }
-    }
-    func setDirectoryTrust(_ trusted: Bool, for owner: String) throws {
-        try database.write {
-            if trusted {
-                guard try !database.query("SELECT 1 FROM peers WHERE id=?", [.text(owner)], { _ in true }).isEmpty
-                else { throw RelayFailure.unauthorized }
-                try database.run("INSERT OR IGNORE INTO trusted_directory_devices VALUES(?)", [.text(owner)])
-            } else {
-                try removeDirectoryTrust(from: owner)
-                try deliveries.pruneUntrustedPeers()
+            let copies = try database.query("SELECT id FROM hub_history WHERE hub=?", [.text(peer.id)]) {
+                SQLiteColumn.text($0, 0)
             }
-        }
-    }
-    func publishedDirectory(_ nonce: UUID, requester: String) throws -> MemberDirectory {
-        let rows = try database.query("SELECT value,card FROM directory_revision CROSS JOIN peers WHERE EXISTS(SELECT 1 FROM peers WHERE id=?) ORDER BY id LIMIT 13",
-                             [.text(requester)]) { (sqlite3_column_int64($0,0),SQLiteColumn.blob($0,1)) }
-        guard let revision = rows.first?.0, rows.count <= 12 else { throw RelayFailure.unavailable }
-        return MemberDirectory(nonce: nonce, revision: revision, members: try rows.map { try Codec.read(Peer.self, $0.1) })
-    }
-    func applyDirectory(_ update: MemberDirectory, from owner: Peer, selfID: String) throws {
-        let members = update.members
-        guard update.revision >= 0, members.count <= 12, members.contains(where: { $0.id == selfID }),
-              Set(members.map(\.id)).count == members.count else { throw RelayFailure.invalid }
-        for peer in members { _ = try Peer.parse(peer.code()) }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let digest = Codec.hash(try encoder.encode(members.sorted { $0.id < $1.id }))
-        try database.write {
-            guard try trustedDirectoryDevices().contains(owner) else { throw RelayFailure.unauthorized }
-            if let old = try database.query("SELECT revision,digest FROM directory_state WHERE owner=?", [.text(owner.id)], {
-                (sqlite3_column_int64($0,0),SQLiteColumn.text($0,1))
-            }).first {
-                guard update.revision > old.0 || update.revision == old.0 && digest == old.1 else { throw RelayFailure.unauthorized }
-            }
-            try database.run("INSERT OR REPLACE INTO directory_state VALUES(?,?,?)", [.text(owner.id),.text(String(update.revision)),.text(digest)])
-            try database.run("DELETE FROM directory_members WHERE owner=?", [.text(owner.id)])
-            for peer in members where peer.id != selfID && peer.id != owner.id {
-                try database.run("INSERT INTO directory_members VALUES(?,?,?,unixepoch()+?)",
-                        [.text(owner.id),.text(peer.id),.bytes(try Codec.pack(peer)),.text(String(Int(MemberDirectory.lease)))])
-            }
-            try deliveries.pruneUntrustedPeers()
-        }
-    }
-    private func removeDirectoryTrust(from owner: String) throws {
-        try database.run("DELETE FROM trusted_directory_devices WHERE owner=?", [.text(owner)])
-        try database.run("DELETE FROM directory_members WHERE owner=?", [.text(owner)])
-    }
-    func unpair(_ peer:Peer)throws {
-        try database.write {
-            let copies = try database.query("SELECT id FROM hub_history WHERE hub=?", [.text(peer.id)]) { SQLiteColumn.text($0, 0) }
             for id in copies { try removeHubCopy(id, from: peer) }
-            let wasDirectory = try trustedDirectoryDevices().contains { $0.id == peer.id }
-            try database.run("DELETE FROM peers WHERE id=?",[.text(peer.id)])
-            try database.run("DELETE FROM lan_addresses WHERE peer=?", [.text(peer.id)])
-            if wasDirectory {
-                try removeDirectoryTrust(from: peer.id)
-                try deliveries.pruneUntrustedPeers()
-            }
-            try deliveries.removePending(forPeer: peer)
+            try devices.removePairing(peer)
         }
-    }
-    func lanAddress(_ peer: Peer) throws -> String {
-        try database.query("SELECT address FROM lan_addresses WHERE peer=?", [.text(peer.id)]) { SQLiteColumn.text($0, 0) }.first ?? ""
-    }
-    func setLANAddress(_ value: String, peer: Peer) throws {
-        guard try peers().contains(peer) else { throw RelayFailure.unauthorized }
-        try database.run("INSERT OR REPLACE INTO lan_addresses VALUES(?,?)", [.text(peer.id), .text(value)])
     }
 }

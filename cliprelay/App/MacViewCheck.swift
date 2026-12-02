@@ -1117,7 +1117,7 @@ enum MacViewCheck {
         let library = try Library(root)
         let local = try Identity(secret: Data(repeating: 71, count: 32), name: "Mac")
         let peer = try Identity(secret: Data(repeating: 72, count: 32), name: "Peer").peer
-        try library.pair(peer)
+        try library.devices.pair(peer)
         let model = Model(clipboardSettings: settings)
         model.transfer = Exchange(library, local)
         let prior = Clip.text("Already waiting")
@@ -1415,7 +1415,7 @@ enum MacViewCheck {
     @MainActor private static func checkClipboard(_ model: Model, in root: URL) throws {
         let library = try Library(root)
         let peer = try Identity(secret: Data(repeating: 2, count: 32), name: "Peer").peer
-        try library.pair(peer)
+        try library.devices.pair(peer)
         model.transfer = Exchange(library, try Identity(secret: Data(repeating: 1, count: 32), name: "QA"))
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
@@ -1506,8 +1506,8 @@ enum MacViewCheck {
     private static func checkSettings(in root: URL) throws {
         let library = try Library(root)
         let peer = try Identity(secret: Data(repeating: 8, count: 32), name: "Settings peer").peer
-        try library.pair(peer)
-        guard let paired = try library.pairingDate(peer),
+        try library.devices.pair(peer)
+        guard let paired = try library.devices.pairingDate(peer),
               abs(paired.timeIntervalSinceNow) < 5 else { throw RelayFailure.invalid }
 
         let defaults = UserDefaults.standard
@@ -1551,9 +1551,9 @@ enum MacViewCheck {
         try library.clearHistory()
         guard try library.page().isEmpty, try library.deliveries.sharedSends(peer).isEmpty,
               try library.usage().jobs == 0, try library.deliveries.terminalReceipts(to: peer).isEmpty,
-              try library.pairingDate(peer) == paired else { throw RelayFailure.invalid }
+              try library.devices.pairingDate(peer) == paired else { throw RelayFailure.invalid }
         try library.unpair(peer)
-        guard try library.pairingDate(peer) == nil,
+        guard try library.devices.pairingDate(peer) == nil,
               MacHistoryPrivacy.isMasked("验证码：432198", sensitive: false, codes: true, forDetail: true),
               !MacHistoryPrivacy.isMasked("密码：example", sensitive: true, codes: false, forDetail: true),
               !MacHistoryPrivacy.isMasked("ordinary clipboard text", sensitive: true, codes: true, forDetail: false)

@@ -3,7 +3,7 @@ import Foundation
 
 enum ExtensionDelivery {
     static func attempt(_ library: Library, ids: Set<String>) async {
-        guard !ClipRelayPreferences.paused, !ids.isEmpty, let peers = try? library.peers(), !peers.isEmpty,
+        guard !ClipRelayPreferences.paused, !ids.isEmpty, let peers = try? library.devices.peers(), !peers.isEmpty,
               let identity = try? Identity.load(name: "iPhone", createIfMissing: false) else { return }
         let exchange = Exchange(library, identity, transferAllowed: { !ClipRelayPreferences.paused })
         if ClipRelayPreferences.discoveryEnabled { exchange.startBrowsing() }

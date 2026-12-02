@@ -23,13 +23,13 @@ struct PeerAddress: View {
             #if os(macOS)
             .macFeedbackTarget("device.address.\(peer.id)")
             #endif
-        }.onAppear { value = (try? model.library?.lanAddress(peer)) ?? "" }
+        }.onAppear { value = (try? model.library?.devices.lanAddress(peer)) ?? "" }
     }
 
     private func save() throws {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.isEmpty || Exchange.localEndpoint(trimmed) != nil else { throw RelayFailure.invalid }
-        try model.library?.setLANAddress(trimmed, peer: peer)
+        try model.library?.devices.setLANAddress(trimmed, peer: peer)
     }
 }
 
@@ -335,9 +335,9 @@ struct PairingSettings: View {
     private var pairedDevices: some View {
         Section("Paired devices") {
             let discovered = Set(model.transfer?.discovered() ?? [])
-            let direct = (try? model.library?.directPeers()) ?? []
+            let direct = (try? model.library?.devices.directPeers()) ?? []
             ForEach(model.peers) { peer in
-                let address = try? model.library?.lanAddress(peer)
+                let address = try? model.library?.devices.lanAddress(peer)
                 #if os(iOS)
                 NavigationLink {
                     Form {
@@ -412,8 +412,8 @@ struct PairingSettings: View {
             Toggle("Publish paired devices", isOn: $publishDirectory)
         }
         Section {
-            let direct = (try? model.library?.directPeers()) ?? []
-            let trusted = Set(((try? model.library?.trustedDirectoryDevices()) ?? []).map(\.id))
+            let direct = (try? model.library?.devices.directPeers()) ?? []
+            let trusted = Set(((try? model.library?.devices.trustedDirectoryDevices()) ?? []).map(\.id))
             if direct.isEmpty {
                 Text("No paired devices").foregroundStyle(.secondary)
             }
@@ -423,10 +423,10 @@ struct PairingSettings: View {
                     set: { enabled in
                         #if os(macOS)
                         guard model.macOperation(at: "pairing.directory.\(peer.id)", {
-                            try model.library?.setDirectoryTrust(enabled, for: peer.id)
+                            try model.library?.devices.setDirectoryTrust(enabled, for: peer.id)
                         }) else { return }
                         #else
-                        model.operation { try model.library?.setDirectoryTrust(enabled, for: peer.id) }
+                        model.operation { try model.library?.devices.setDirectoryTrust(enabled, for: peer.id) }
                         guard model.notice.isEmpty else { return }
                         #endif
                         if enabled {
@@ -575,7 +575,7 @@ struct PairingSettings: View {
     private func finishPairing(_ waiting: PendingPairing, receipt: String, address: String? = nil) throws {
         guard let transfer = model.transfer else { throw RelayFailure.unavailable }
         let peer = try waiting.request.accept(receipt, at: transfer.me, card: waiting.card)
-        try transfer.library.pair(peer, address: address)
+        try transfer.library.devices.pair(peer, address: address)
         self.waiting = nil
         code = ""
         pairingStatus = "Paired with \(peer.name)"

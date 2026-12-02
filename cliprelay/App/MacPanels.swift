@@ -176,7 +176,7 @@ struct MacDevicesPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 LabeledContent("状态") { Text(status) }
                 if !isLocal {
-                    LabeledContent("配对时间", value: (try? model.library?.pairingDate(peer))?.formatted(.dateTime.year().month().day().hour().minute()) ?? "—")
+                    LabeledContent("配对时间", value: (try? model.library?.devices.pairingDate(peer))?.formatted(.dateTime.year().month().day().hour().minute()) ?? "—")
                 }
                 Text("设备指纹").foregroundStyle(.secondary)
                 Text(peer.fingerprint).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
@@ -200,7 +200,7 @@ struct MacDevicesPanel: View {
                     } label: { Label("复制指纹", systemImage: "document.on.document") }
                     .macFeedbackTarget("device.fingerprint.\(peer.id)")
                 }
-                if ((try? model.library?.directPeers()) ?? []).contains(peer) {
+                if ((try? model.library?.devices.directPeers()) ?? []).contains(peer) {
                     Button("撤销信任", role: .destructive) { pendingRevocation = peer }
                         .foregroundStyle(.red)
                         .macFeedbackTarget("device.revoke.\(peer.id)")

@@ -216,7 +216,7 @@ final class Exchange {
                 if case .service(_, _, _, nil) = endpoint { return true }
                 return false
             }
-        } ?? (try? library.lanAddress(peer)).flatMap(Self.localEndpoint)
+        } ?? (try? library.devices.lanAddress(peer)).flatMap(Self.localEndpoint)
     }
     private func pairedService(for peer: Peer) -> NWEndpoint? {
         guard ClipRelayPreferences.discoveryEnabled, !isLocalNetworkDenied else { return nil }
@@ -295,7 +295,7 @@ final class Exchange {
             try invitation.validate()
             if let receipt = pending.receipt { return receipt }
             let receipt = try pending.request.approve(at: me, card: invitation)
-            try library.pair(peer)
+            try library.devices.pair(peer)
             pairingRequest?.receipt = receipt
             advertisePairing(false)
             return receipt
@@ -411,7 +411,7 @@ final class Exchange {
         let envelope = try Codec.read(Envelope.self, wire)
         if mode == .hub {
             guard transferAllowed(), wire.count < 4096 else { throw RelayFailure.invalid }
-            let (body, peer) = try envelope.open(me, peers: library.directPeers(), purpose: "history-request")
+            let (body, peer) = try envelope.open(me, peers: library.devices.directPeers(), purpose: "history-request")
             let request = try Codec.read(HistoryRequest.self, body)
             let response: Data
             if let id = request.id {
@@ -423,13 +423,13 @@ final class Exchange {
         }
         guard mode == .legacy else { throw RelayFailure.unauthorized }
         if wire.count < 4096, directoryAllowed(),
-           let (data, requester) = try? envelope.open(me, peers: library.directPeers(), purpose: "directory-request"),
+           let (data, requester) = try? envelope.open(me, peers: library.devices.directPeers(), purpose: "directory-request"),
            let nonce = UUID(uuidString: String(decoding: data, as: UTF8.self)) {
-            let update = try library.publishedDirectory(nonce, requester: requester.id)
+            let update = try library.devices.publishedDirectory(nonce, requester: requester.id)
             return try Envelope.seal(Codec.pack(update), from: me, to: requester, purpose: "directory-update")
         }
         guard transferAllowed() else { throw RelayFailure.unavailable }
-        let peers = try library.peers()
+        let peers = try library.devices.peers()
         if let receipt = try receiveTerminalReceipt(envelope, peers: peers) {
             return try Envelope.seal(Data(receipt.id.uuidString.utf8), from: me, to: receipt.peer, purpose: "terminal-receipt-ack")
         }
@@ -483,7 +483,7 @@ final class Exchange {
         return try Envelope.seal(Data(forward.id.uuidString.utf8), from: me, to: sender, purpose: "forward-ack")
     }
     func refreshDirectory() async throws {
-        let devices = try library.trustedDirectoryDevices()
+        let devices = try library.devices.trustedDirectoryDevices()
         await withTaskGroup(of: Void.self) { group in
             for device in devices {
                 group.addTask { try? await self.refreshDirectory(from: device) }
@@ -500,12 +500,12 @@ final class Exchange {
         let (data, _) = try Codec.read(Envelope.self, wire).open(me, peers: [owner], purpose: "directory-update")
         let update = try Codec.read(MemberDirectory.self, data)
         guard update.nonce == nonce else { throw RelayFailure.unauthorized }
-        try library.applyDirectory(update, from: owner, selfID: me.peer.id)
+        try library.devices.applyDirectory(update, from: owner, selfID: me.peer.id)
     }
     func accept(_ wire:Data)throws -> (Clip,Peer) {
         guard wire.count<=Envelope.maxWire else {throw RelayFailure.tooLarge}
         let envelope=try Codec.read(Envelope.self,wire)
-        let (data,peer)=try envelope.open(me,peers:library.peers())
+        let (data,peer)=try envelope.open(me,peers:library.devices.peers())
         return (try save(data, from: peer), peer)
     }
     private func save(_ data: Data, from peer: Peer) throws -> Clip {
@@ -567,7 +567,7 @@ final class Exchange {
         guard receipt == Data(id.utf8) else {throw RelayFailure.invalid}
     }
     func pullLAN(from peer: Peer) async throws -> Int {
-        guard try library.peers().contains(peer) else { throw RelayFailure.unauthorized }
+        guard try library.devices.peers().contains(peer) else { throw RelayFailure.unauthorized }
         let discoveredEndpoint = endpoint(for: peer)
         guard let endpoint = discoveredEndpoint ?? pairedService(for: peer) else { throw RelayFailure.unavailable }
         var receipt = Data()
@@ -588,7 +588,7 @@ final class Exchange {
     }
 
     func pullHistory(from hub: Peer) async throws {
-        guard try library.directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
+        guard try library.devices.directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
         // The first refresh can run before Bonjour publishes its initial results.
         if endpoint(for: hub) == nil { try await Task.sleep(for: .seconds(1)) }
         guard let endpoint = endpoint(for: hub) else { throw RelayFailure.unavailable }
@@ -606,7 +606,7 @@ final class Exchange {
     }
     func requestHistory<Value: Codable>(_ type: Value.Type, from hub: Peer, at endpoint: NWEndpoint,
                                     id: UUID? = nil) async throws -> Value {
-        guard try library.directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
+        guard try library.devices.directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
         try Task.checkCancellation()
         guard transferAllowed() else { throw RelayFailure.unavailable }
         let request = HistoryRequest(nonce: UUID(), id: id)
@@ -648,7 +648,7 @@ final class Exchange {
     func queue(_ clip:Clip) throws {
         try library.save(clip,source:"Local")
         let clip = try library.clip(clip.id.uuidString)
-        for peer in try library.peers() {
+        for peer in try library.devices.peers() {
             if try library.deliveries.pending(clip.id.uuidString,peer:peer) == nil {
                 try library.deliveries.enqueue(clip.id.uuidString, to: peer, wire: clip.sealForDelivery(from: me, to: peer))
             }
@@ -671,7 +671,7 @@ final class Exchange {
     }
 
     @discardableResult func flush(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil, only idFilter: String? = nil) async throws -> [String] {
-        guard try library.peers().contains(peer) else { throw RelayFailure.unauthorized }
+        guard try library.devices.peers().contains(peer) else { throw RelayFailure.unauthorized }
         var routes: [String] = []
         for id in try idFilter.map({ [try library.deliveries.deliveryEvent($0, to: peer)] }) ?? library.deliveries.pendingIDs(peer) {
             guard transferAllowed() else { break }
@@ -700,7 +700,7 @@ final class Exchange {
         return routes
     }
     private func relay(_ wire: Data, id: String, destination: Peer) async -> Bool {
-        guard let peers = try? library.peers() else { return false }
+        guard let peers = try? library.devices.peers() else { return false }
         for hub in peers where hub.id != destination.id && endpoint(for: hub) != nil {
             guard transferAllowed() else { return false }
             do {
@@ -731,7 +731,7 @@ final class Exchange {
     }
     @discardableResult func flushForwarded(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil) async throws -> [String] {
         guard forwardingAllowed() else { return [] }
-        guard try library.peers().contains(peer) else { throw RelayFailure.unauthorized }
+        guard try library.devices.peers().contains(peer) else { throw RelayFailure.unauthorized }
         var routes: [String] = []
         for job in try library.deliveries.forwards(to: peer) {
             guard transferAllowed() else { break }
@@ -760,7 +760,7 @@ final class Exchange {
             for id in page.ids {
                 guard transferAllowed() else { return count }
                 guard let uuid=UUID(uuidString:id), let wire = try await cloud.read(me,id) else { continue }
-                let peers = try library.peers()
+                let peers = try library.devices.peers()
                 guard let envelope = try? Codec.read(Envelope.self,wire) else { continue }
                 do {
                     if try receiveTerminalReceipt(envelope, peers: peers, expectedID: uuid) != nil {

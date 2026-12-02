@@ -96,7 +96,7 @@ enum QA {
             try write("card",me.peer.code())
             try await wait {FileManager.default.fileExists(atPath:dir.appendingPathComponent("peer").path)}
             let peer=try Peer.parse(String(contentsOf:dir.appendingPathComponent("peer"),encoding:.utf8))
-            try lib.pair(peer)
+            try lib.devices.pair(peer)
             try write("ready","paired")
             try await wait {FileManager.default.fileExists(atPath:dir.appendingPathComponent("go").path)}
             #if os(macOS)
@@ -115,7 +115,7 @@ enum QA {
             for _ in 0..<12 { if ex.discovered().contains(peer.service) { break }; try await Task.sleep(nanoseconds:250_000_000) }
             let bonjour = ex.discovered().contains(peer.service)
             if !bonjour {
-                try lib.setLANAddress(sender ? "127.0.0.1:48232" : "127.0.0.1:48231", peer: peer)
+                try lib.devices.setLANAddress(sender ? "127.0.0.1:48232" : "127.0.0.1:48231", peer: peer)
             }
             try write("discovery",bonjour ? "Bonjour" : "simulator loopback")
             if localOnly {
@@ -300,7 +300,7 @@ enum QA {
             let afterPoison = Clip.text("Valid item after malformed cloud entry")
             try await cloud.put(Data([0]), me.peer.box, poison)
             let valid = try Envelope.seal(Codec.pack(afterPoison), from: me, to: me.peer)
-            try lib.pair(me.peer)
+            try lib.devices.pair(me.peer)
             try await cloud.put(valid, me.peer.box, afterPoison.id.uuidString)
             guard try await ex.pull(cloud) == 1,
                   try lib.clip(afterPoison.id.uuidString).bytes == afterPoison.bytes else { throw RelayFailure.invalid }
@@ -488,8 +488,8 @@ enum QA {
         let sender = try Identity(secret: Data(repeating: 21, count: 32), name: "Sender")
         let first = try Identity(secret: Data(repeating: 22, count: 32), name: "First").peer
         let second = try Identity(secret: Data(repeating: 23, count: 32), name: "Second").peer
-        try writer.pair(first)
-        try writer.pair(second)
+        try writer.devices.pair(first)
+        try writer.devices.pair(second)
         let target = Clip.text("Targeted delivery in a batch")
         let targetID = target.id.uuidString
         let fixture = try SQLiteConnection(dir.appendingPathComponent("history.sqlite"), readOnly: false)
@@ -514,6 +514,32 @@ enum QA {
         guard try writer.deliveries.cancelPendingDelivery(targetID, to: first),
               try reader.deliveries.deliveryStates(targetID) == [second.id: .pending] else { throw RelayFailure.invalid }
         print("PASS targeted history and queue roll back together, and an active send cannot be cancelled")
+
+        let hub = try Identity(secret: Data(repeating: 24, count: 32), name: "Hub").peer
+        let member = try Identity(secret: Data(repeating: 25, count: 32), name: "Member").peer
+        try writer.devices.pair(hub)
+        try writer.devices.setDirectoryTrust(true, for: hub.id)
+        let initial = MemberDirectory(nonce: UUID(), revision: 1, members: [sender.peer, member])
+        try writer.devices.applyDirectory(initial, from: hub, selfID: sender.peer.id)
+        try writer.save(target, source: "QA", targeted: (sender, [member]))
+        let update = MemberDirectory(nonce: UUID(), revision: 2, members: [sender.peer])
+        try fixture.run("""
+            CREATE TRIGGER reject_job_prune BEFORE DELETE ON pending
+            BEGIN SELECT RAISE(ABORT, 'test rejection'); END
+            """)
+        do {
+            try writer.devices.applyDirectory(update, from: hub, selfID: sender.peer.id)
+            throw RelayFailure.invalid
+        } catch RelayFailure.storage {
+            guard try reader.devices.peers().contains(member),
+                  try reader.deliveries.deliveryStates(targetID)[member.id] == .pending else { throw RelayFailure.invalid }
+        }
+        try fixture.run("DROP TRIGGER reject_job_prune")
+        try writer.devices.applyDirectory(update, from: hub, selfID: sender.peer.id)
+        guard try !reader.devices.peers().contains(member),
+              try reader.deliveries.deliveryStates(targetID)[member.id] == nil,
+              try reader.deliveries.deliveryStates(targetID)[second.id] == .pending else { throw RelayFailure.invalid }
+        print("PASS directory changes and job pruning commit or roll back together")
     }
 
     static func testHistoryDuplicates(in dir: URL) throws {
@@ -597,12 +623,12 @@ enum QA {
               (try? alternate.accept(receipt, at: destination.me, card: imported)) == nil,
               (try? verified.verify(at: sender.me, card: PairingCard(sender.me.peer))) == nil,
               (try? PairingCard.parse(card, now: now.addingTimeInterval(121))) == nil else { throw RelayFailure.invalid }
-        try hub.library.pair(sender.me.peer)
-        try hub.library.pair(destination.me.peer)
-        try disabled.library.pair(sender.me.peer)
-        try disabled.library.pair(destination.me.peer)
-        try destination.library.pair(sender.me.peer)
-        try destination.library.pair(hub.me.peer)
+        try hub.library.devices.pair(sender.me.peer)
+        try hub.library.devices.pair(destination.me.peer)
+        try disabled.library.devices.pair(sender.me.peer)
+        try disabled.library.devices.pair(destination.me.peer)
+        try destination.library.devices.pair(sender.me.peer)
+        try destination.library.devices.pair(hub.me.peer)
         try hub.start(port: 48233)
         try destination.start(port: 48234)
         try disabled.start(port: 48235)
@@ -634,16 +660,16 @@ enum QA {
         let pending = try await sender.sendPairingRequest(lanCode, card: lanInvite)
         guard imported.addresses == nil, pending.code == "pending", pending.address == "127.0.0.1:48233",
               hub.pendingPairing() == disabled.me.peer,
-              try !hub.library.peers().contains(disabled.me.peer) else { throw RelayFailure.invalid }
+              try !hub.library.devices.peers().contains(disabled.me.peer) else { throw RelayFailure.invalid }
         let copiedApproval = try hub.approvePairing(disabled.me.peer, requestCode: lanCode)
         print("QA approved request")
         let lanReceipt = try await sender.sendPairingRequest(lanCode, card: lanInvite)
         let pairedHub = try lanRequest.accept(lanReceipt.code, at: disabled.me, card: lanInvite)
-        try disabled.library.pair(pairedHub, address: lanReceipt.address)
+        try disabled.library.devices.pair(pairedHub, address: lanReceipt.address)
         guard lanReceipt.code == copiedApproval,
               pairedHub == hub.me.peer,
-              try disabled.library.lanAddress(pairedHub) == "127.0.0.1:48233",
-              try hub.library.peers().contains(disabled.me.peer) else { throw RelayFailure.invalid }
+              try disabled.library.devices.lanAddress(pairedHub) == "127.0.0.1:48233",
+              try hub.library.devices.peers().contains(disabled.me.peer) else { throw RelayFailure.invalid }
         print("QA verified receipt")
         let intended = Clip.text("Manual synchronization item")
         let waiting = Clip.text("Unrelated automatic backlog")
@@ -668,9 +694,9 @@ enum QA {
         print("PASS synchronization preserves pause, targeted delivery, and separate backlog delivery")
 
         let pullClient = try device("Pull client")
-        try pullClient.library.pair(hub.me.peer, address: "127.0.0.1:48233")
+        try pullClient.library.devices.pair(hub.me.peer, address: "127.0.0.1:48233")
         guard (try? await pullClient.pullLAN(from: hub.me.peer)) == nil else { throw RelayFailure.invalid }
-        try hub.library.pair(pullClient.me.peer)
+        try hub.library.devices.pair(pullClient.me.peer)
         let outgoing = Clip.text("Queued clipboard item")
         try hub.library.save(outgoing, source: "QA", sendToPeers: true)
         let localOnly = Clip.text("Local clipboard history")
@@ -690,7 +716,7 @@ enum QA {
         let manualCode = try manualRequest.code()
         let manualReceipt = try hub.approvePairing(disabled.me.peer, requestCode: manualCode)
         guard try manualRequest.accept(manualReceipt, at: disabled.me, card: manualCard) == hub.me.peer,
-              try hub.library.peers().contains(disabled.me.peer) else { throw RelayFailure.invalid }
+              try hub.library.devices.peers().contains(disabled.me.peer) else { throw RelayFailure.invalid }
         hub.offerPairing(nil)
         try hub.library.unpair(disabled.me.peer)
         let clip = Clip(name: "10 MB across hub.bin", type: "public.data", bytes: Data(repeating: 73, count: Clip.limit))
@@ -707,8 +733,8 @@ enum QA {
               try destination.library.clip(id).bytes == clip.bytes,
               try persisted.deliveries.forwards(to: destination.me.peer).isEmpty,
               try destination.library.deliveries.terminalReceipts(to: sender.me.peer).isEmpty else { throw RelayFailure.invalid }
-        try sender.library.pair(hub.me.peer, address: "127.0.0.1:48233")
-        try sender.library.pair(destination.me.peer)
+        try sender.library.devices.pair(hub.me.peer, address: "127.0.0.1:48233")
+        try sender.library.devices.pair(destination.me.peer)
         let confirmedClip = Clip.text("Terminal receipt through offline LAN origin")
         let confirmedID = confirmedClip.id.uuidString
         try sender.queue(confirmedClip, to: [destination.me.peer])
@@ -728,7 +754,7 @@ enum QA {
         let originAddress = NWEndpoint.hostPort(host: "127.0.0.1", port: 48236)
         let failed: Void? = try? await resumed.flushTerminalReceipts(to: sender.me.peer, cloud: nil, address: originAddress)
         guard failed == nil, try resumed.library.deliveries.terminalReceipts(to: sender.me.peer).count == 1 else { throw RelayFailure.invalid }
-        try resumed.library.setLANAddress("127.0.0.1:48233", peer: hub.me.peer)
+        try resumed.library.devices.setLANAddress("127.0.0.1:48233", peer: hub.me.peer)
         try await resumed.flushTerminalReceipts(to: sender.me.peer, cloud: nil)
         guard try resumed.library.deliveries.terminalReceipts(to: sender.me.peer).isEmpty,
               try persisted.deliveries.forwards(to: sender.me.peer).map(\.id) == [savedReceipt.id],
@@ -744,19 +770,19 @@ enum QA {
         try sender.library.unpair(destination.me.peer)
         try destination.library.unpair(sender.me.peer)
         for client in [sender, destination] {
-            try client.library.setDirectoryTrust(true, for: hub.me.peer.id)
+            try client.library.devices.setDirectoryTrust(true, for: hub.me.peer.id)
             try await client.refreshDirectory(from: hub.me.peer, at: lanAddress)
         }
-        guard try sender.library.peers().contains(destination.me.peer),
-              try destination.library.peers().contains(sender.me.peer) else { throw RelayFailure.invalid }
+        guard try sender.library.devices.peers().contains(destination.me.peer),
+              try destination.library.devices.peers().contains(sender.me.peer) else { throw RelayFailure.invalid }
         let groupClip = Clip.text("Directory-introduced peer delivery")
         print("QA synchronized directory")
         try sender.queue(groupClip)
         guard try await sender.flush(to: destination.me.peer, cloud: nil, address: .hostPort(host: "127.0.0.1", port: 48234)) == ["LAN"],
               try destination.library.clip(groupClip.id.uuidString).bytes == groupClip.bytes else { throw RelayFailure.invalid }
         let targeted = Clip.text("Only the selected device")
-        try sender.library.pair(disabled.me.peer)
-        try disabled.library.pair(sender.me.peer, address: "127.0.0.1:48236")
+        try sender.library.devices.pair(disabled.me.peer)
+        try disabled.library.devices.pair(sender.me.peer, address: "127.0.0.1:48236")
         try sender.queue(targeted, to: [destination.me.peer])
         let targetedID = targeted.id.uuidString
         guard try sender.library.deliveries.deliveryStates(targetedID) == [destination.me.peer.id: .pending],
@@ -765,7 +791,7 @@ enum QA {
         }
         // Cancel a separate item while its device is offline.
         let offline = try device("Offline")
-        try sender.library.pair(offline.me.peer)
+        try sender.library.devices.pair(offline.me.peer)
         let offlineClip = Clip.text("Offline device cancellation")
         let offlineID = offlineClip.id.uuidString
         try sender.queue(offlineClip, to: [offline.me.peer])
@@ -795,48 +821,48 @@ enum QA {
               (try? await disabled.requestHistory(Clip.self, from: sender.me.peer, at: pausedAddress, id: groupClip.id)) == nil else {
             throw RelayFailure.invalid
         }
-        let old = try hub.library.publishedDirectory(UUID(), requester: sender.me.peer.id)
+        let old = try hub.library.devices.publishedDirectory(UUID(), requester: sender.me.peer.id)
         try hub.library.unpair(destination.me.peer)
         try await sender.refreshDirectory(from: hub.me.peer, at: lanAddress)
-        guard try !sender.library.peers().contains(destination.me.peer),
-              (try? sender.library.applyDirectory(old, from: hub.me.peer, selfID: sender.me.peer.id)) == nil,
+        guard try !sender.library.devices.peers().contains(destination.me.peer),
+              (try? sender.library.devices.applyDirectory(old, from: hub.me.peer, selfID: sender.me.peer.id)) == nil,
               (try? await destination.refreshDirectory(from: hub.me.peer, at: lanAddress)) == nil else { throw RelayFailure.invalid }
 
         let secondHub = try device("Second hub", forwarding: true)
         let offlineHub = try device("Offline hub")
         let unique = try device("Second hub member")
-        try secondHub.library.pair(sender.me.peer)
-        try secondHub.library.pair(destination.me.peer)
-        try secondHub.library.pair(unique.me.peer)
-        try hub.library.pair(destination.me.peer)
-        try sender.library.pair(hub.me.peer, address: "127.0.0.1:48233")
-        try sender.library.pair(secondHub.me.peer, address: "127.0.0.1:48239")
-        try sender.library.pair(offlineHub.me.peer, address: "127.0.0.1:48240")
-        try sender.library.setDirectoryTrust(true, for: secondHub.me.peer.id)
-        try sender.library.setDirectoryTrust(true, for: offlineHub.me.peer.id)
+        try secondHub.library.devices.pair(sender.me.peer)
+        try secondHub.library.devices.pair(destination.me.peer)
+        try secondHub.library.devices.pair(unique.me.peer)
+        try hub.library.devices.pair(destination.me.peer)
+        try sender.library.devices.pair(hub.me.peer, address: "127.0.0.1:48233")
+        try sender.library.devices.pair(secondHub.me.peer, address: "127.0.0.1:48239")
+        try sender.library.devices.pair(offlineHub.me.peer, address: "127.0.0.1:48240")
+        try sender.library.devices.setDirectoryTrust(true, for: secondHub.me.peer.id)
+        try sender.library.devices.setDirectoryTrust(true, for: offlineHub.me.peer.id)
         try secondHub.start(port: 48239)
         try await sender.refreshDirectory()
-        let trustedIDs = try Library(sender.library.root).trustedDirectoryDevices().map(\.id)
+        let trustedIDs = try Library(sender.library.root).devices.trustedDirectoryDevices().map(\.id)
         guard Set(trustedIDs) == [hub.me.peer.id, secondHub.me.peer.id, offlineHub.me.peer.id],
-              try sender.library.peers().filter({ $0.id == destination.me.peer.id }).count == 1,
-              try sender.library.peers().contains(unique.me.peer),
-              (try? sender.library.setDirectoryTrust(true, for: unique.me.peer.id)) == nil
+              try sender.library.devices.peers().filter({ $0.id == destination.me.peer.id }).count == 1,
+              try sender.library.devices.peers().contains(unique.me.peer),
+              (try? sender.library.devices.setDirectoryTrust(true, for: unique.me.peer.id)) == nil
         else { throw RelayFailure.invalid }
-        try sender.library.setDirectoryTrust(false, for: secondHub.me.peer.id)
-        guard try sender.library.peers().contains(destination.me.peer),
-              try !sender.library.peers().contains(unique.me.peer),
-              try sender.library.directPeers().contains(secondHub.me.peer)
+        try sender.library.devices.setDirectoryTrust(false, for: secondHub.me.peer.id)
+        guard try sender.library.devices.peers().contains(destination.me.peer),
+              try !sender.library.devices.peers().contains(unique.me.peer),
+              try sender.library.devices.directPeers().contains(secondHub.me.peer)
         else { throw RelayFailure.invalid }
         try sender.library.unpair(hub.me.peer)
-        guard try !sender.library.peers().contains(destination.me.peer),
-              try sender.library.trustedDirectoryDevices() == [offlineHub.me.peer]
+        guard try !sender.library.devices.peers().contains(destination.me.peer),
+              try sender.library.devices.trustedDirectoryDevices() == [offlineHub.me.peer]
         else { throw RelayFailure.invalid }
         print("PASS multiple trusted devices, overlapping members, and independent removal")
     }
 
     private static func testForegroundDiscovery(from phone: Exchange, observedBy mac: Exchange) async throws {
         for (exchange, peer) in [(phone, mac.me.peer), (mac, phone.me.peer)] {
-            try exchange.library.pair(peer)
+            try exchange.library.devices.pair(peer)
         }
         let initial = Clip.text("Waiting before the phone publishes its service")
         try mac.queue(initial)

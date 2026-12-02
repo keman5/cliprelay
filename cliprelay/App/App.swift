@@ -72,7 +72,7 @@ import Network
                 transfer = Exchange(try Library(root), try Identity(secret: Data(repeating: 42, count: 32), name: "iPhone"))
                 if ProcessInfo.processInfo.arguments.contains("--fixture-history"), let library {
                     let remote = try Identity(secret: Data(repeating: 43, count: 32), name: "Studio Mac").peer
-                    try library.pair(remote)
+                    try library.devices.pair(remote)
                     let note = Clip.text("项目会议纪要 · 周三确认交付时间")
                     try library.save(note, source: "Studio Mac", received: true)
                     try library.pin(note.id.uuidString)
@@ -185,7 +185,7 @@ import Network
         guard let library else { return }
         do {
             try library.purgeExpired()
-            let paired = try library.peers()
+            let paired = try library.devices.peers()
             if peers != paired { peers = paired }
             let version = try library.changeVersion()
             #if os(macOS)
@@ -590,7 +590,7 @@ import Network
         }
         if let clip {
             do {
-                let recipients = try transfer.library.peers().filter { destination == nil || destination?.id == $0.id }
+                let recipients = try transfer.library.devices.peers().filter { destination == nil || destination?.id == $0.id }
                 guard !recipients.isEmpty else { throw RelayFailure.unauthorized }
                 try transfer.queue(clip, to: recipients)
             }
@@ -624,7 +624,7 @@ import Network
         }
         do {
             if clip == nil { try? await transfer.refreshDirectory() }
-            peers = try transfer.library.peers()
+            peers = try transfer.library.devices.peers()
             let recipients = peers.filter { destination == nil || destination?.id == $0.id }
             #if os(iOS)
             let pullPolicy = Exchange.LANPullPolicy.beforeDelivery
