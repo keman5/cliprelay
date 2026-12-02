@@ -9,7 +9,7 @@ struct PhoneConnection: View {
             TimelineView(.periodic(from: .now, by: 2)) { context in
                 let pauseUntil = ClipRelayPreferences.activePauseDeadline(Date(timeIntervalSince1970: pauseTimestamp), at: context.date)
                 let paused = pauseUntil != nil
-                let nearby = Set(model.transfer?.discovered() ?? [])
+                let nearby = model.transfer?.discovery.services ?? []
                 VStack(alignment: .leading, spacing: 12) {
                     Label {
                         Text("\(model.peers.filter { nearby.contains($0.service) }.count) nearby devices")

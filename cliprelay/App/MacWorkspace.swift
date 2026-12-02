@@ -325,7 +325,7 @@ struct MacAppearance: ViewModifier {
 extension Model {
     var macNearbyPeers: [Peer] {
         guard let transfer, transfer.listeningPort != nil else { return [] }
-        let discovered = Set(transfer.discovered())
+        let discovered = transfer.discovery.services
         return peers.filter { discovered.contains($0.service) }
     }
 

@@ -114,8 +114,8 @@ enum QA {
             stage = "LAN text"
             let text=sender ? "Mac to simulator via LAN" : "Simulator to Mac via LAN"
             let opposite=sender ? "Simulator to Mac via LAN":"Mac to simulator via LAN"
-            for _ in 0..<12 { if ex.discovered().contains(peer.service) { break }; try await Task.sleep(nanoseconds:250_000_000) }
-            let bonjour = ex.discovered().contains(peer.service)
+            for _ in 0..<12 { if ex.discovery.services.contains(peer.service) { break }; try await Task.sleep(nanoseconds:250_000_000) }
+            let bonjour = ex.discovery.services.contains(peer.service)
             if !bonjour {
                 try lib.devices.setLANAddress(sender ? "127.0.0.1:48232" : "127.0.0.1:48231", peer: peer)
             }
@@ -192,7 +192,7 @@ enum QA {
                     try await wait { try lib.deliveries.deliveryStates(clip.id.uuidString)[peer.id] == .received }
                 } else {
                     let client = Exchange(lib, me)
-                    guard client.discovered().isEmpty else { throw RelayFailure.invalid }
+                    guard client.discovery.services.isEmpty else { throw RelayFailure.invalid }
                     try await wait {
                         try lib.page().contains { $0.name == opposite }
                     }
@@ -931,7 +931,7 @@ enum QA {
         let lookup = try device("Delayed discovery")
         async let discoveredInvitation = lookup.findPairing(pin)
         try await Task.sleep(for: .seconds(1))
-        lookup.startBrowsing()
+        lookup.discovery.start()
         guard try await discoveredInvitation.challenge == lanCard.challenge else { throw RelayFailure.invalid }
         print("QA found the six-digit invitation after Bonjour became available")
         let found = try await sender.findPairing(pin, address: "127.0.0.1:48233")
@@ -1255,23 +1255,23 @@ enum QA {
         print("PASS extension copy limits preserve queued work and the main app can retry sealed copies")
     }
 
-    private static func testForegroundDiscovery(from phone: Exchange, observedBy mac: Exchange) async throws {
+    @MainActor private static func testForegroundDiscovery(from phone: Exchange, observedBy mac: Exchange) async throws {
         for (exchange, peer) in [(phone, mac.me.peer), (mac, phone.me.peer)] {
             try exchange.library.devices.pair(peer)
         }
         let initial = Clip.text("Waiting before the phone publishes its service")
         try mac.library.saveCopies([initial], source: "QA", sendToPeers: true)
-        mac.didDiscover = { [weak mac] services in
+        mac.discovery.didDiscover = { [weak mac] services in
             guard services.contains(phone.me.peer.service) else { return }
             Task { [weak mac] in try await mac?.flushCopies(to: phone.me.peer, cloud: nil) }
         }
-        mac.startBrowsing()
+        mac.discovery.start()
         try phone.start(port: 48242)
         func waitForDelivery(_ clip: Clip) async throws {
             let deadline = ContinuousClock.now + .seconds(5)
             while try mac.library.deliveries.deliveryStates(clip.id.uuidString)[phone.me.peer.id] != .received {
                 guard ContinuousClock.now < deadline else {
-                    let discovered = mac.discovered().contains(phone.me.peer.service)
+                    let discovered = mac.discovery.services.contains(phone.me.peer.service)
                     print("FAIL foreground discovery fixture · \(clip.name) · service visible: \(discovered)")
                     throw RelayFailure.unavailable
                 }
@@ -1281,9 +1281,18 @@ enum QA {
         try await waitForDelivery(initial)
         let reopened = Clip.text("Waiting while the phone service remains visible")
         try mac.library.saveCopies([reopened], source: "QA", sendToPeers: true)
-        await phone.announceForeground()
+        phone.announceForeground()
         try await waitForDelivery(reopened)
         print("PASS paired device foreground announcement triggers queued delivery without rediscovery")
+
+        mac.discovery.stop()
+        guard mac.discovery.services.isEmpty, mac.discovery.routes(for: phone.me.peer.service).isEmpty,
+              mac.discovery.invitations().isEmpty else { throw RelayFailure.invalid }
+        let restarted = Clip.text("Waiting while local discovery is turned off")
+        try mac.library.saveCopies([restarted], source: "QA", sendToPeers: true)
+        mac.discovery.restart()
+        try await waitForDelivery(restarted)
+        print("PASS Bonjour restart clears cached routes and rediscovers a paired device")
     }
     #endif
 }

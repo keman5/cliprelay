@@ -2,7 +2,6 @@ import Foundation
 import Network
 import CryptoKit
 import Darwin
-import dnssd
 
 final class Exchange {
     enum Mode { case legacy, hub, client }
@@ -21,18 +20,13 @@ final class Exchange {
 
     let library: Library
     let me: Identity
+    let discovery: LANDiscovery
     private let mode: Mode
     private var listener: NWListener?
     private var advertisement: NetService?
-    private var browser: NWBrowser?
     private let io = DispatchQueue(label:"cc.macseek.cliprelay.transport")
     private var connections = 0
-    private var endpoints: [String: Set<NWEndpoint>] = [:]
-    private var foregroundTokens: [String: String] = [:]
     private var foregroundToken: String?
-    private var nearby: [String:String] = [:]
-    private var phoneInvitations: Set<String> = []
-    private var localNetworkDenied = false
     private var invitation: PairingCard?
     private var pairingRequest: (code: String, request: PairingRequest, peer: Peer, receipt: String?)?
     private var pairingAttempts = 0
@@ -47,7 +41,6 @@ final class Exchange {
     var didSend: ((String) -> Void)?
     var listenerChanged: (@MainActor (NWError?) -> Void)?
     var didUpdateDelivery: (() -> Void)?
-    var didDiscover: ((Set<String>) -> Void)?
     init(_ library: Library, _ me: Identity, mode: Mode = .legacy, forwardingAllowed: @escaping () -> Bool = {
         ClipRelayPreferences.lanForwarding.isEnabled(in: .standard)
     }, directoryAllowed: @escaping () -> Bool = {
@@ -55,6 +48,7 @@ final class Exchange {
     }, transferAllowed: @escaping () -> Bool = { true }) {
         self.library = library
         self.me = me
+        discovery = LANDiscovery(ownService: me.peer.service)
         self.mode = mode
         self.forwardingAllowed = forwardingAllowed
         self.directoryAllowed = directoryAllowed
@@ -69,7 +63,7 @@ final class Exchange {
             self.listener = listener
             listener.start(queue: io)
         }
-        if ClipRelayPreferences.discoveryEnabled { startBrowsing() }
+        if ClipRelayPreferences.discoveryEnabled { discovery.start() }
     }
 
     private func makeListener(port: NWEndpoint.Port) throws -> NWListener {
@@ -121,7 +115,7 @@ final class Exchange {
 
     private func publishLAN(_ port: UInt16, inviting: Bool) {
         guard advertisement == nil else { return }
-        let service = NetService(domain: "local.", type: "_cliprelay._tcp.", name: me.peer.service, port: Int32(port))
+        let service = NetService(domain: LANDiscovery.domain, type: LANDiscovery.serviceType + ".", name: me.peer.service, port: Int32(port))
         advertisement = service
         service.publish()
         setPairingTXT(inviting)
@@ -134,84 +128,16 @@ final class Exchange {
 
     func setLANDiscovery(_ enabled: Bool) {
         if enabled {
-            startBrowsing()
+            discovery.start()
             if let listeningPort { publishLAN(listeningPort, inviting: io.sync { invitation != nil }) }
         } else {
             advertisement?.stop()
             advertisement = nil
-            stopBrowsing()
+            discovery.stop()
         }
     }
 
-    private func stopBrowsing() {
-        io.sync {
-            browser?.cancel()
-            browser = nil
-            endpoints.removeAll()
-            foregroundTokens.removeAll()
-            nearby.removeAll()
-            phoneInvitations.removeAll()
-            localNetworkDenied = false
-        }
-    }
-
-    func restartBrowsing() {
-        stopBrowsing()
-        startBrowsing()
-    }
-
-    func startBrowsing() {
-        io.sync {
-            guard browser == nil else { return }
-            let browser=NWBrowser(for:.bonjourWithTXTRecord(type:"_cliprelay._tcp",domain:nil),using:.tcp)
-            browser.stateUpdateHandler = { [weak self, weak browser] state in
-                guard let self, let browser, self.browser === browser else { return }
-                switch state {
-                case .waiting(.dns(let code)), .failed(.dns(let code)):
-                    self.localNetworkDenied = code == DNSServiceErrorType(kDNSServiceErr_PolicyDenied)
-                case .ready:
-                    self.localNetworkDenied = false
-                default: break
-                }
-            }
-            browser.browseResultsChangedHandler = { [weak self, weak browser] results,_ in
-                guard let self, let browser, self.browser === browser else { return }
-                var next: [String: Set<NWEndpoint>] = [:]
-                var nearby: [String:String] = [:]
-                var phones: Set<String> = []
-                var tokens: [String: String] = [:]
-                for result in results {
-                    if case .service(let name, let type, let domain, _) = result.endpoint {
-                        next[name, default: []].insert(.service(name: name, type: type, domain: domain, interface: nil))
-                        next[name, default: []].insert(result.endpoint)
-                        if name != self.me.peer.service, case .bonjour(let txt) = result.metadata {
-                            if let token = txt["foreground"], UUID(uuidString: token) != nil {
-                                tokens[name] = token
-                            }
-                            if let label = txt["pair"], !label.isEmpty {
-                                nearby[name] = label
-                                if txt["platform"] == "ios" { phones.insert(name) }
-                            }
-                        }
-                    }
-                }
-                let added = Set(next.keys).subtracting(self.endpoints.keys).subtracting([self.me.peer.service])
-                let foregrounded = tokens.compactMap { name, token in
-                    self.foregroundTokens[name] == token ? nil : name
-                }
-                self.endpoints=next
-                self.foregroundTokens = tokens
-                self.nearby=nearby
-                self.phoneInvitations = phones
-                let online = added.union(foregrounded)
-                if !online.isEmpty { self.didDiscover?(online) }
-            }
-            self.browser = browser
-            browser.start(queue: io)
-        }
-    }
-    deinit {advertisement?.stop();listener?.cancel();browser?.cancel()}
-    func discovered() -> [String] {io.sync {Array(endpoints.keys)}}
+    deinit { advertisement?.stop(); listener?.cancel() }
     var hasListener: Bool { io.sync { listener != nil } }
     var listeningPort: UInt16? { io.sync { listener?.port?.rawValue } }
     static func localEndpoint(_ text: String) -> NWEndpoint? {
@@ -224,21 +150,14 @@ final class Exchange {
         return .hostPort(host: .ipv4(ip), port: nwPort)
     }
     private func endpoint(for peer: Peer) -> NWEndpoint? {
-        io.sync {
-            endpoints[peer.service]?.first { endpoint in
-                if case .service(_, _, _, nil) = endpoint { return true }
-                return false
-            }
-        } ?? (try? library.devices.lanAddress(peer)).flatMap(Self.localEndpoint)
+        discovery.endpoint(for: peer.service) ?? (try? library.devices.lanAddress(peer)).flatMap(Self.localEndpoint)
     }
+
     private func pairedService(for peer: Peer) -> NWEndpoint? {
-        guard ClipRelayPreferences.discoveryEnabled, !isLocalNetworkDenied else { return nil }
-        return .service(name: peer.service, type: "_cliprelay._tcp", domain: "local.", interface: nil)
+        guard ClipRelayPreferences.discoveryEnabled, !discovery.isLocalNetworkDenied else { return nil }
+        return LANDiscovery.pairedEndpoint(for: peer.service)
     }
-    var isLocalNetworkDenied: Bool { io.sync { localNetworkDenied } }
-    func nearbyInvitations(macOnly: Bool = false) -> [String:String] {
-        io.sync { macOnly ? nearby.filter { !phoneInvitations.contains($0.key) } : nearby }
-    }
+
     func makePairingCard() throws -> PairingCard {
         var addresses: [String] = []
         var interfaces: UnsafeMutablePointer<ifaddrs>?
@@ -349,7 +268,7 @@ final class Exchange {
         var sawOtherCode = false
         repeat {
             try Task.checkCancellation()
-            if isLocalNetworkDenied { throw PairingLookupError.localNetworkDenied }
+            if discovery.isLocalNetworkDenied { throw PairingLookupError.localNetworkDenied }
             let cards = await nearbyPairingCards()
             let matches = cards.filter { $0.shortCode == pin }
             if matches.count > 1 { throw PairingLookupError.ambiguous }
@@ -358,13 +277,13 @@ final class Exchange {
             if ContinuousClock.now >= deadline { break }
             try await Task.sleep(for: .milliseconds(400))
         } while ContinuousClock.now < deadline
-        if isLocalNetworkDenied { throw PairingLookupError.localNetworkDenied }
+        if discovery.isLocalNetworkDenied { throw PairingLookupError.localNetworkDenied }
         throw sawOtherCode ? PairingLookupError.codeMismatch : PairingLookupError.noInvitation
     }
 
     private func nearbyPairingCards() async -> [PairingCard] {
         // Bonjour can deliver the service before the updated invitation TXT record.
-        let services = discovered().filter { $0 != me.peer.service }
+        let services = discovery.services.filter { $0 != me.peer.service }
         return await withTaskGroup(of: PairingCard?.self) { group in
             for service in services {
                 group.addTask { [self] in
@@ -384,7 +303,7 @@ final class Exchange {
         if let address {
             return try await sendPairingMessage(packet, to: address)
         }
-        let routes = io.sync { endpoints[service] ?? [] }
+        let routes = discovery.routes(for: service)
         return try await withThrowingTaskGroup(of: String?.self) { group in
             for route in routes {
                 group.addTask { [self] in try? await sendPairingMessage(packet, to: route) }

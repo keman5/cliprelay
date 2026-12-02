@@ -43,8 +43,8 @@ struct MacDevicesPanel: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 2)) { _ in
-            let discovered = Set(model.transfer?.discovered() ?? [])
-            let nearby = (model.transfer?.nearbyInvitations() ?? [:]).filter { service, _ in
+            let discovered = model.transfer?.discovery.services ?? []
+            let nearby = (model.transfer?.discovery.invitations() ?? [:]).filter { service, _ in
                 !paired.contains { $0.service == service }
             }
             HStack(spacing: 0) {

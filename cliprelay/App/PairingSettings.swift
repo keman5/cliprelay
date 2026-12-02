@@ -255,13 +255,13 @@ struct PairingSettings: View {
 
     private var recipientControls: some View {
         Section(guidingMacPairing ? LocalizedStringKey("Pair with your Mac") : LocalizedStringKey("Pair device")) {
-            let nearby = model.transfer?.nearbyInvitations(macOnly: guidingMacPairing) ?? [:]
+            let nearby = model.transfer?.discovery.invitations(macOnly: guidingMacPairing) ?? [:]
             if guidingMacPairing {
                 Text("On your Mac, open ClipRelay → Devices → Show pairing code. Keep both devices on the same Wi-Fi.")
             }
             #if os(iOS)
             if waiting == nil {
-                if model.transfer?.isLocalNetworkDenied == true {
+                if model.transfer?.discovery.isLocalNetworkDenied == true {
                     Text("Allow Local Network in Settings to pair over Wi-Fi.").foregroundStyle(.secondary)
                     Button("Open system settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
@@ -334,7 +334,7 @@ struct PairingSettings: View {
 
     private var pairedDevices: some View {
         Section("Paired devices") {
-            let discovered = Set(model.transfer?.discovered() ?? [])
+            let discovered = model.transfer?.discovery.services ?? []
             let direct = (try? model.library?.devices.directPeers()) ?? []
             ForEach(model.peers) { peer in
                 let address = try? model.library?.devices.lanAddress(peer)

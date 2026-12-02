@@ -132,21 +132,21 @@ import Network
                 Task { @MainActor in self?.reload() }
             }
             reload()
-            x.didDiscover = { [weak self, weak x] services in
-                Task { @MainActor in
-                    guard let self else { return }
-                    let discovered = self.peers.filter { services.contains($0.service) }
-                    guard !discovered.isEmpty else { return }
-                    #if os(iOS)
-                    self.retryPhoneSync()
-                    #else
-                    guard let x, self.macPauseUntil == nil, self.retriesMacSync else { return }
+            x.discovery.didDiscover = { [weak self, weak x] services in
+                guard let self else { return }
+                let discovered = self.peers.filter { services.contains($0.service) }
+                guard !discovered.isEmpty else { return }
+                #if os(iOS)
+                self.retryPhoneSync()
+                #else
+                guard let x, self.macPauseUntil == nil, self.retriesMacSync else { return }
+                Task {
                     for peer in discovered {
                         try? await x.flushCopies(to: peer, cloud: nil)
                     }
                     self.reload()
-                    #endif
                 }
+                #endif
             }
             #if os(iOS)
             x.didSend = { [weak self] route in Task { @MainActor in self?.recordPhoneRoute(route) } }
@@ -229,7 +229,7 @@ import Network
     func refreshPhoneDiscovery() {
         guard !peers.isEmpty, ClipRelayPreferences.discoveryEnabled else { return }
         if transfer?.hasListener == true {
-            transfer?.restartBrowsing()
+            transfer?.discovery.restart()
         } else { startNetworking() }
     }
 
