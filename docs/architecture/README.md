@@ -20,7 +20,7 @@ flowchart LR
 | --- | --- | --- |
 | 网页 UI 与会话 | `src/App.tsx` 和组件持有表单、筛选及交互状态。 `src/utils/useWorkspace.ts` 持有当前会话、写入串行化和服务端版本。 | `scripts/verify-browser.mjs` |
 | 网页领域与 API | `shared/clipnote.ts` 定义会话和工作区 JSON、账号与内容限制及请求校验。 `src/utils/clipboardLogic.ts` 定义浏览器条目编辑和时间线。 `worker/index.ts` 路由并执行 HTTP 入口约束，`worker/session.ts` 拥有账号认证、Cookie 与登录锁定。 `src/utils/api.ts` 处理浏览器请求。 | `npm run lint`、`npm test`、`scripts/verify-api.mjs` |
-| 网页持久化与配置 | D1 迁移负责表结构。 `worker/workspace.ts` 用账号和版本保护批量工作区写入，并定义读取投影。 `wrangler.jsonc` 定义运行绑定。 | 根目录 `build.sh`、`deploy.sh` |
+| 网页持久化与配置 | D1 迁移负责表结构。 `worker/workspace.ts` 用账号和版本保护批量工作区写入，并在一个 D1 读取批次中生成一致的工作区快照。 `wrangler.jsonc` 定义运行绑定。 | 根目录 `build.sh`、`deploy.sh` |
 | 原生 UI 与主应用状态 | `App.swift` 中的主线程 `Model` 持有运行中的同步实例、页面投影和通知。Mac 工作区、菜单栏和 iOS 历史分别拥有各自的交互状态。 | `scripts/build.sh --mac-view-qa` 和 iOS UI tests |
 | 原生历史与缓存 | `Shared/Library.swift` 管理 SQLite 事务、迁移、排序、暂存和读缓存。所有手动写事务经私有 `withWriteTransaction` 执行。App、键盘、分享扩展可各自打开同一 iOS App Group 库。 `Archive.swift` 负责备份格式。 | `App/QA.swift` 和 `App/MacViewCheck.swift` |
 | 原生协议与设备身份 | `Shared/Wire.swift` 拥有条目、配对与加密信封的数据契约。身份与中继凭据分别用 Keychain 保存。 | `scripts/verify.mjs`、`--network-qa` |

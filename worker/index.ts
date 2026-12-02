@@ -20,7 +20,7 @@ async function api(request: Request, env: Env) {
   }
   if (path === '/api/logout' && request.method === 'POST') return logout(request, env.DB);
   const session = await activeSession(request, env.DB);
-  if (path === '/api/session' && request.method === 'GET') return json(session ? await readWorkspace(env.DB, session, !!session.remember) : null);
+  if (path === '/api/session' && request.method === 'GET') return json(session ? await readWorkspace(env.DB, session.id, !!session.remember) : null);
   if (!session) return fail('登录已过期，请重新登录', 401);
   if (path === '/api/workspace' && request.method === 'PUT') {
     const body = await request.json();

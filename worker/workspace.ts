@@ -1,17 +1,21 @@
 import type { ClipboardItem, SessionData, WorkspaceRevision, WorkspaceUpdate } from '../shared/clipnote';
 
 interface WorkspaceOwner {
-  id: string;
   display_name: string;
   categories: string;
   revision: number;
   created_at: string;
 }
 
-export async function readWorkspace(db: D1Database, owner: WorkspaceOwner, remember: boolean): Promise<SessionData> {
-  const rows = await db.prepare('SELECT data FROM items WHERE user_id = ? ORDER BY id')
-    .bind(owner.id).all<{ data: string }>();
-  const items = rows.results.map(row => JSON.parse(row.data) as ClipboardItem)
+export async function readWorkspace(db: D1Database, userId: string, remember: boolean): Promise<SessionData | null> {
+  // Read metadata and items in one D1 transaction, so the returned revision describes these items.
+  const [owners, rows] = await db.batch([
+    db.prepare('SELECT display_name, categories, revision, created_at FROM users WHERE id = ?').bind(userId),
+    db.prepare('SELECT data FROM items WHERE user_id = ? ORDER BY id').bind(userId),
+  ]);
+  const owner = owners.results[0] as WorkspaceOwner | undefined;
+  if (!owner) return null;
+  const items = (rows.results as { data: string }[]).map(row => JSON.parse(row.data) as ClipboardItem)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return {
     account: { username: owner.display_name, categories: JSON.parse(owner.categories), items, createdAt: owner.created_at },

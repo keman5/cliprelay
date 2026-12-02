@@ -8,13 +8,9 @@ import { readWorkspace } from './workspace';
 
 interface User {
   id: string;
-  display_name: string;
   password_hash: string;
   salt: string;
   locked_until: number;
-  categories: string;
-  revision: number;
-  created_at: string;
 }
 const encoder = new TextEncoder();
 const hex = (bytes: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
@@ -34,16 +30,18 @@ async function tokenHash(request: Request) {
   const token = request.headers.get('Cookie')?.match(/(?:^|;\s*)__Host-clipnote=([a-f0-9]{64})(?:;|$)/)?.[1];
   return token ? digest(token) : '';
 }
-async function startSession(request: Request, db: D1Database, user: User, remember: boolean) {
+async function startSession(request: Request, db: D1Database, userId: string, remember: boolean) {
   const token = random();
   const now = Date.now();
   const oldHash = await tokenHash(request);
   const results = await db.batch([
     db.prepare('DELETE FROM sessions WHERE expires_at <= ? OR token_hash = ?').bind(now, oldHash),
-    db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, remember) SELECT ?, id, ?, ? FROM users WHERE id = ? AND locked_until <= ?').bind(await digest(token), now + (remember ? rememberDuration : day), remember ? 1 : 0, user.id, now),
+    db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, remember) SELECT ?, id, ?, ? FROM users WHERE id = ? AND locked_until <= ?').bind(await digest(token), now + (remember ? rememberDuration : day), remember ? 1 : 0, userId, now),
   ]);
   if (!results[1].meta.changes) return fail('账号登录已暂停，请稍后重试', 429);
-  return json(await readWorkspace(db, user, remember), 200, { 'Set-Cookie': cookie(token, remember) });
+  const workspace = await readWorkspace(db, userId, remember);
+  if (!workspace) return fail('登录已过期，请重新登录', 401);
+  return json(workspace, 200, { 'Set-Cookie': cookie(token, remember) });
 }
 export async function authenticate(request: Request, mode: AuthMode, db: D1Database, limiter: RateLimit) {
   const limit = await limiter.limit({ key: request.headers.get('CF-Connecting-IP') || 'local' });
@@ -60,7 +58,7 @@ export async function authenticate(request: Request, mode: AuthMode, db: D1Datab
   if (mode === 'register' && !validatePassword(password).valid) return fail(`密码需 ${MIN_PASSWORD_LENGTH}-${MAX_PASSWORD_LENGTH} 个字符`);
   if (!password || password.length > 1000) return fail('请输入有效密码');
   const key = normalizeUsername(username);
-  let user = await db.prepare('SELECT * FROM users WHERE username = ?').bind(key).first<User>();
+  const user = await db.prepare('SELECT id, password_hash, salt, locked_until FROM users WHERE username = ?').bind(key).first<User>();
   if (mode === 'register') {
     if (user) return fail('该账号已被注册，不可重复注册', 409);
     const salt = random();
@@ -69,7 +67,7 @@ export async function authenticate(request: Request, mode: AuthMode, db: D1Datab
     const result = await db.prepare('INSERT INTO users (id, username, display_name, password_hash, salt, categories, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(username) DO NOTHING')
       .bind(id, key, username.trim(), await hashPassword(password, salt), salt, JSON.stringify(INITIAL_CATEGORIES), created).run();
     if (!result.meta.changes) return fail('该账号已被注册，不可重复注册', 409);
-    user = (await db.prepare('SELECT * FROM users WHERE id = ?').bind(id).first<User>())!;
+    return startSession(request, db, id, remember);
   } else {
     if (!user) { await hashPassword(password, 'unknown-account'); return fail('账号或密码错误', 401); }
     const paused = (until: number) => json({ error: `登录已暂停，请于 ${new Date(until).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}（北京时间）后重试`, retryAt: until }, 429, { 'Retry-After': String(Math.max(1, Math.ceil((until - Date.now()) / 1000))) });
@@ -91,7 +89,7 @@ export async function authenticate(request: Request, mode: AuthMode, db: D1Datab
     const reset = await db.prepare('UPDATE users SET failed_attempts = 0, lock_level = 0, locked_until = 0 WHERE id = ? AND locked_until <= ?').bind(user.id, Date.now()).run();
     if (!reset.meta.changes) return fail('账号登录已暂停，请稍后重试', 429);
   }
-  return startSession(request, db, user, remember);
+  return startSession(request, db, user.id, remember);
 }
 
 export async function logout(request: Request, db: D1Database) {
@@ -102,6 +100,6 @@ export async function logout(request: Request, db: D1Database) {
 
 export async function activeSession(request: Request, db: D1Database) {
   const hash = await tokenHash(request);
-  return db.prepare('SELECT users.*, sessions.remember FROM sessions JOIN users ON users.id = sessions.user_id WHERE token_hash = ? AND expires_at > ?')
-    .bind(hash, Date.now()).first<User & { remember: number }>();
+  return db.prepare('SELECT users.id, sessions.remember FROM sessions JOIN users ON users.id = sessions.user_id WHERE token_hash = ? AND expires_at > ?')
+    .bind(hash, Date.now()).first<{ id: string; remember: number }>();
 }

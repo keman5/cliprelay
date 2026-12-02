@@ -43,6 +43,28 @@ if (base.includes('localhost') || base.includes('127.0.0.1')) {
   const afterConcurrentWrites = (await call('/session', 'GET', undefined, cookieA)).data;
   assert.equal(afterConcurrentWrites.revision, 4);
   assert.deepEqual(afterConcurrentWrites.account.items, [winner]);
+  const snapshot = (revision) => {
+    const category = 'revision_' + revision;
+    return { revision, categories: ['未分类', category], items: [{ ...item, id: category, category }] };
+  };
+  for (let revision = 4; revision < 12; revision++) {
+    const [save, ...reads] = await Promise.all([
+      call('/workspace', 'PUT', { ...snapshot(revision + 1), revision }, cookieA),
+      ...Array.from({ length: 6 }, () => call('/session', 'GET', undefined, cookieA)),
+    ]);
+    assert.equal(save.status, 200);
+    for (const { status, data } of reads) {
+      assert.equal(status, 200);
+      assert.ok(data.revision === revision || data.revision === revision + 1);
+      const expected = snapshot(data.revision);
+      if (expected.revision === 4) {
+        assert.deepEqual(data.account.items, [winner]);
+      } else {
+        assert.deepEqual(data.account.items, expected.items);
+        assert.deepEqual(data.account.categories, expected.categories);
+      }
+    }
+  }
 }
 assert.equal((await call('/logout', 'POST', undefined, cookieA)).status, 200);
 assert.equal((await call('/session', 'GET', undefined, cookieA)).data, null);
@@ -60,5 +82,5 @@ assert.deepEqual((await call('/session', 'GET', undefined, b.cookie)).data.accou
 assert.equal((await call('/login', 'POST', { username: names[1], password, remember: false })).status, 429);
 await call('/logout', 'POST', undefined, login.cookie);
 await call('/logout', 'POST', undefined, b.cookie);
-console.log('PASS: registration, duplicate prevention, hashing boundary, session, persistence, isolation, conflict, validation, logout, login, temporary lockout' + (base.includes('localhost') ? ', 1000 × 5000 Unicode characters and concurrent writes' : ''));
+console.log('PASS: registration, duplicate prevention, hashing boundary, session, persistence, isolation, conflict, validation, logout, login, temporary lockout' + (base.includes('localhost') ? ', 1000 × 5000 Unicode characters and concurrent snapshots' : ''));
 console.log('Test users (cleanup via D1): ' + names.join(', '));
