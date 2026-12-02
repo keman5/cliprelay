@@ -84,3 +84,17 @@ final class SQLiteConnection {
         }
     }
 }
+
+enum SQLiteColumn {
+    static func blob(_ row: OpaquePointer, _ index: Int32) -> Data {
+        Data(bytes: sqlite3_column_blob(row, index), count: Int(sqlite3_column_bytes(row, index)))
+    }
+
+    static func text(_ row: OpaquePointer, _ index: Int32) -> String {
+        String(cString: sqlite3_column_text(row, index))
+    }
+
+    static func optionalText(_ row: OpaquePointer, _ index: Int32) -> String? {
+        sqlite3_column_type(row, index) == SQLITE_NULL ? nil : text(row, index)
+    }
+}

@@ -39,6 +39,7 @@ enum QA {
             try testAppGroup()
             #endif
             try testCloudConfiguration()
+            try testOldLibraryMigration(in: dir.appendingPathComponent("original-library"))
             try testLibraryRollback(in: dir.appendingPathComponent("rollback"))
             try testSourceDevices(in: dir.appendingPathComponent("source-devices"))
             let lib=try Library(dir.appendingPathComponent("vault"))
@@ -433,6 +434,30 @@ enum QA {
         guard copied == [oldLocal.id.uuidString],
               try migrated.clip(oldLocal.id.uuidString).sourceDevice == local.rawValue else { throw RelayFailure.invalid }
         print("PASS source device persistence and removal of inferred legacy metadata")
+    }
+
+    static func testOldLibraryMigration(in dir: URL) throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let old = Clip.text("Pinned text from the original database")
+        do {
+            let database = try SQLiteConnection(dir.appendingPathComponent("history.sqlite"), readOnly: false)
+            try database.run("""
+                CREATE TABLE clips(id TEXT PRIMARY KEY, name TEXT, kind TEXT, source TEXT,
+                                   pinned INTEGER DEFAULT 0, data BLOB NOT NULL)
+                """)
+            try database.run("INSERT INTO clips VALUES(?,?,?,?,1,?)",
+                             [.text(old.id.uuidString), .text(old.name), .text(old.kind), .text("Legacy"), .bytes(try Codec.pack(old))])
+        }
+        for _ in 0..<2 {
+            let library = try Library(dir)
+            let history = try library.history()
+            guard history.count == 1, let row = history.first,
+                  row.id == old.id.uuidString, row.name == old.name, row.pinned,
+                  row.source == "Legacy", row.sourceDevice == nil,
+                  try library.clip(row.id).bytes == old.bytes,
+                  try library.phrases().map(\.text) == [old.name] else { throw RelayFailure.invalid }
+        }
+        print("PASS original database migrates clip and phrase once without assigning an unrecorded source")
     }
 
     static func testLibraryRollback(in dir: URL) throws {

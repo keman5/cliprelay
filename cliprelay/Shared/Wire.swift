@@ -71,6 +71,12 @@ struct Clip: Codable, Identifiable {
         if uti.conforms(to: .rtf) || uti.conforms(to: .html) { return "Rich text" }
         return uti.conforms(to: .plainText) ? "Text" : "File"
     }
+    var historyContentKey: String {
+        if kind == "Text" || kind == "Rich text", let text {
+            return "text:" + Codec.hash(Data(text.utf8))
+        }
+        return "bytes:" + Codec.hash(bytes)
+    }
     func sealForDelivery(from sender: Identity, to peer: Peer) throws -> Data {
         var clip = self
         clip.relayReceiptRequested = true

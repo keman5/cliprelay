@@ -69,190 +69,18 @@ final class Library {
         self.root = root
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         database = try SQLiteConnection(root.appendingPathComponent("history.sqlite"), readOnly: false)
-        try database.executeScript("""
-            PRAGMA journal_mode=WAL;
-            CREATE TABLE IF NOT EXISTS clips(id TEXT PRIMARY KEY, name TEXT, kind TEXT, source TEXT, pinned INTEGER DEFAULT 0, data BLOB NOT NULL);
-            CREATE TABLE IF NOT EXISTS peers(id TEXT PRIMARY KEY, card BLOB NOT NULL);
-            CREATE TABLE IF NOT EXISTS pending(id TEXT,peer TEXT,wire BLOB NOT NULL,PRIMARY KEY(id,peer));
-            CREATE TABLE IF NOT EXISTS forward(id TEXT, origin TEXT, peer TEXT, wire BLOB NOT NULL, PRIMARY KEY(id,origin,peer));
-            """)
-        try database.run("CREATE TABLE IF NOT EXISTS share_send(id TEXT, peer TEXT, PRIMARY KEY(id, peer))")
-        try database.run("CREATE TABLE IF NOT EXISTS private_clips(id TEXT PRIMARY KEY)")
-        try database.run("CREATE TABLE IF NOT EXISTS delivery_receipts(id TEXT, peer TEXT, state TEXT NOT NULL, PRIMARY KEY(id,peer))")
-        try database.run("CREATE TABLE IF NOT EXISTS relay_delivery_digests(id TEXT, peer TEXT, digest TEXT NOT NULL, PRIMARY KEY(id,peer))")
-        try database.run("CREATE TABLE IF NOT EXISTS receipt_outbox(id TEXT PRIMARY KEY, peer TEXT, digest TEXT, wire BLOB NOT NULL, UNIQUE(peer,digest))")
-        try database.run("CREATE TABLE IF NOT EXISTS resend_events(clip TEXT, peer TEXT, event TEXT UNIQUE NOT NULL, PRIMARY KEY(clip,peer))")
-        try database.run("""
-            CREATE TRIGGER IF NOT EXISTS clear_resend_events AFTER DELETE ON clips BEGIN
-                DELETE FROM pending WHERE id IN (SELECT event FROM resend_events WHERE clip=OLD.id);
-                DELETE FROM delivery_receipts WHERE id IN (SELECT event FROM resend_events WHERE clip=OLD.id);
-                DELETE FROM resend_events WHERE clip=OLD.id;
-            END
-            """)
-        try database.run("""
-            CREATE TRIGGER IF NOT EXISTS clear_relay_digest AFTER DELETE ON delivery_receipts BEGIN
-                DELETE FROM relay_delivery_digests WHERE id=OLD.id AND peer=OLD.peer;
-            END
-            """)
-        try database.run("""
-            CREATE TRIGGER IF NOT EXISTS clear_clip_delivery AFTER DELETE ON clips BEGIN
-                DELETE FROM private_clips WHERE id=OLD.id;
-                DELETE FROM delivery_receipts WHERE id=OLD.id;
-            END
-            """)
-        try database.run("CREATE TABLE IF NOT EXISTS hub_history(hub TEXT, id TEXT, position INTEGER NOT NULL, PRIMARY KEY(hub,id))")
-        try database.run("CREATE INDEX IF NOT EXISTS hub_history_items ON hub_history(id,position)")
-        try database.run("CREATE TABLE IF NOT EXISTS pairing_dates(peer TEXT PRIMARY KEY, date REAL NOT NULL)")
-        try database.run("CREATE TRIGGER IF NOT EXISTS save_pairing_date AFTER INSERT ON peers BEGIN INSERT OR IGNORE INTO pairing_dates VALUES(NEW.id, unixepoch()); END")
-        try database.run("CREATE TRIGGER IF NOT EXISTS remove_pairing_date AFTER DELETE ON peers BEGIN DELETE FROM pairing_dates WHERE peer=OLD.id; END")
-        try database.run("CREATE TABLE IF NOT EXISTS lan_addresses(peer TEXT PRIMARY KEY,address TEXT NOT NULL)")
-        try database.run("CREATE TABLE IF NOT EXISTS phrases(id TEXT PRIMARY KEY, body TEXT NOT NULL, code TEXT NOT NULL, folder TEXT NOT NULL, rank INTEGER NOT NULL)")
-        try database.executeScript("""
-            CREATE TABLE IF NOT EXISTS directory_revision(value INTEGER NOT NULL);
-            INSERT INTO directory_revision SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM directory_revision);
-            CREATE TRIGGER IF NOT EXISTS directory_insert AFTER INSERT ON peers BEGIN UPDATE directory_revision SET value=value+1; END;
-            CREATE TRIGGER IF NOT EXISTS directory_delete AFTER DELETE ON peers BEGIN UPDATE directory_revision SET value=value+1; END;
-            CREATE TABLE IF NOT EXISTS directory_state(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT NOT NULL);
-            """)
-        if try schemaVersion() < 9 {
-            try database.write {
-                if try schemaVersion() == 0 {
-                    let old = try database.query("SELECT id FROM clips WHERE pinned=1 AND kind IN ('Text','Rich text') AND length(data)<65536 ORDER BY rowid DESC LIMIT 1000") { self.string($0,0) }
-                    for id in old.reversed() {
-                        if let text = try readClip(id).text {
-                            let p = SavedPhrase(text: text)
-                            if (try? p.validate()) != nil, try phraseCount() < 1000 { try savePhrase(p) }
-                        }
-                    }
-                    try database.run("PRAGMA user_version=1")
-                }
-                if try schemaVersion() == 1 {
-                    try database.run("ALTER TABLE clips ADD COLUMN content_key TEXT")
-                    let ids = try database.query("SELECT id FROM clips") { self.string($0, 0) }
-                    for id in ids {
-                        let key = try contentKey(readClip(id))
-                        try database.run("UPDATE clips SET content_key=? WHERE id=?", [.text(key), .text(id)])
-                    }
-                    try database.run("CREATE INDEX clips_content_key ON clips(content_key)")
-                    try database.run("PRAGMA user_version=2")
-                }
-                if try schemaVersion() == 2 {
-                    try database.run("ALTER TABLE clips ADD COLUMN captured REAL")
-                    try database.run("ALTER TABLE clips ADD COLUMN uti TEXT")
-                    try database.run("ALTER TABLE clips ADD COLUMN burn INTEGER NOT NULL DEFAULT 0")
-                    try database.run("ALTER TABLE clips ADD COLUMN expires REAL")
-                    try database.run("ALTER TABLE clips ADD COLUMN expiry_seconds REAL")
-                    try database.run("ALTER TABLE clips ADD COLUMN shared INTEGER NOT NULL DEFAULT 1")
-                    let ids = try database.query("SELECT id FROM clips") { self.string($0, 0) }
-                    for id in ids {
-                        let clip = try readClip(id)
-                        try database.run("UPDATE clips SET captured=CAST(? AS REAL), uti=? WHERE id=?",
-                                [.text(String(clip.date.timeIntervalSince1970)), .text(clip.type), .text(id)])
-                    }
-                    try database.run("CREATE INDEX clips_expires ON clips(expires) WHERE expires IS NOT NULL")
-                    try database.run("PRAGMA user_version=3")
-                }
-                if try schemaVersion() == 3 {
-                    try database.run("ALTER TABLE clips ADD COLUMN received INTEGER")
-                    try database.run("PRAGMA user_version=4")
-                }
-                if try schemaVersion() == 4 {
-                    try database.run("ALTER TABLE clips ADD COLUMN last_copied REAL")
-                    try database.run("PRAGMA user_version=5")
-                }
-                if try schemaVersion() == 5 {
-                    let ids = try database.query("SELECT id FROM clips") { self.string($0, 0) }
-                    for id in ids {
-                        let key = try contentKey(readClip(id))
-                        try database.run("UPDATE clips SET content_key=? WHERE id=?", [.text(key), .text(id)])
-                    }
-                    // Keep event IDs available for delivery and hub cache bookkeeping.
-                    try database.run("""
-                        CREATE VIEW clipboard_history AS
-                        SELECT clips.*, clips.rowid AS history_rowid, ranked.history_pinned, ranked.history_burn
-                        FROM (
-                            SELECT rowid,
-                                   ROW_NUMBER() OVER (content ORDER BY captured DESC, rowid DESC) AS copy_rank,
-                                   MAX(pinned) OVER (content) AS history_pinned,
-                                   MAX(burn) OVER (content) AS history_burn
-                            FROM clips WHERE expires IS NULL OR expires > unixepoch()
-                            WINDOW content AS (PARTITION BY content_key)
-                        ) AS ranked JOIN clips ON clips.rowid=ranked.rowid
-                        WHERE ranked.copy_rank=1
-                        """)
-                    try database.run("PRAGMA user_version=6")
-                }
-                if try schemaVersion() == 6 {
-                    try database.run("CREATE TABLE IF NOT EXISTS directory_settings(slot INTEGER PRIMARY KEY, owner TEXT NOT NULL)")
-                    try database.run("CREATE TABLE IF NOT EXISTS directory_members(id TEXT PRIMARY KEY, card BLOB NOT NULL, expires INTEGER NOT NULL)")
-                    try database.run("CREATE TABLE trusted_directory_devices(owner TEXT PRIMARY KEY NOT NULL)")
-                    try database.run("""
-                        INSERT INTO trusted_directory_devices
-                        SELECT DISTINCT owner FROM directory_settings JOIN peers ON peers.id=owner
-                        """)
-                    try database.run("DROP VIEW IF EXISTS effective_peers")
-                    try database.run("ALTER TABLE directory_members RENAME TO legacy_directory_members")
-                    try database.run("""
-                        CREATE TABLE directory_members(
-                            owner TEXT NOT NULL, id TEXT NOT NULL, card BLOB NOT NULL, expires INTEGER NOT NULL,
-                            PRIMARY KEY(owner,id)
-                        )
-                        """)
-                    try database.run("""
-                        INSERT INTO directory_members
-                        SELECT t.owner,m.id,m.card,m.expires FROM legacy_directory_members m
-                        CROSS JOIN trusted_directory_devices t
-                        """)
-                    try database.run("DROP TABLE legacy_directory_members")
-                    try database.run("DROP TABLE directory_settings")
-                    try database.run("""
-                        CREATE VIEW effective_peers AS
-                        SELECT id,card FROM peers
-                        UNION ALL
-                        SELECT id,card FROM (
-                            SELECT m.id,m.card,ROW_NUMBER() OVER (
-                                PARTITION BY m.id ORDER BY m.expires DESC,m.owner
-                            ) AS member_rank
-                            FROM directory_members m
-                            JOIN trusted_directory_devices t ON t.owner=m.owner
-                            JOIN peers p ON p.id=m.owner
-                            WHERE m.expires>unixepoch() AND m.id NOT IN (SELECT id FROM peers)
-                        ) WHERE member_rank=1
-                        """)
-                    try database.run("PRAGMA user_version=7")
-                }
-                if try schemaVersion() == 7 {
-                    try database.run("ALTER TABLE clips ADD COLUMN source_device TEXT")
-                    try database.run("PRAGMA user_version=8")
-                }
-                if try schemaVersion() == 8 {
-                    // Version 8 inferred a device for old local rows without recording it in the clip.
-                    struct StoredOrigin: Decodable { let sourceDevice: String? }
-                    let inferredIDs = try database.query("""
-                        SELECT id,data FROM clips WHERE received=0 AND source_device IS NOT NULL
-                        """) { row -> String? in
-                        let origin = try? Codec.read(StoredOrigin.self, self.blob(row, 1))
-                        return origin?.sourceDevice == nil ? self.string(row, 0) : nil
-                    }.compactMap { $0 }
-                    for id in inferredIDs {
-                        try database.run("UPDATE clips SET source_device=NULL WHERE id=?", [.text(id)])
-                    }
-                    try database.run("PRAGMA user_version=9")
-                }
-            }
+        try LibrarySchema.prepare(database) { phrase in
+            if (try? phrase.validate()) != nil, try phraseCount() < 1000 { try savePhrase(phrase) }
         }
     }
 
-    private func schemaVersion() throws -> Int32 {
-        try database.query("PRAGMA user_version") { sqlite3_column_int($0, 0) }.first ?? 0
-    }
     func phraseCount() throws -> Int {
         try database.query("SELECT COUNT(*) FROM phrases") { Int(sqlite3_column_int($0,0)) }.first ?? 0
     }
     func phrases(offset: Int = 0, limit: Int = 30, code: String = "") throws -> [SavedPhrase] {
         try database.query("SELECT id,body,code,folder FROM phrases WHERE ?='' OR code=? ORDER BY rank DESC,id LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER)",
                   [.text(code), .text(code), .text(String(limit)), .text(String(offset))]) { row in
-            SavedPhrase(id: UUID(uuidString: self.string(row,0))!, text: self.string(row,1), code: self.string(row,2), folder: self.string(row,3))
+            SavedPhrase(id: UUID(uuidString: SQLiteColumn.text(row,0))!, text: SQLiteColumn.text(row,1), code: SQLiteColumn.text(row,2), folder: SQLiteColumn.text(row,3))
         }
     }
     func savePhrase(_ p: SavedPhrase) throws {
@@ -269,11 +97,6 @@ final class Library {
         try database.run("UPDATE phrases SET rank=(SELECT MAX(rank)+1 FROM phrases) WHERE id=?", [.text(id.uuidString)])
     }
     func deletePhrase(_ id: UUID) throws { try database.run("DELETE FROM phrases WHERE id=?", [.text(id.uuidString)]) }
-    private func blob(_ s:OpaquePointer,_ i:Int32)->Data { Data(bytes:sqlite3_column_blob(s,i),count:Int(sqlite3_column_bytes(s,i))) }
-    private func string(_ s:OpaquePointer,_ i:Int32)->String {String(cString:sqlite3_column_text(s,i))}
-    private func optionalString(_ statement: OpaquePointer, _ column: Int32) -> String? {
-        sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : string(statement, column)
-    }
     struct Usage {
         let entries: Int64, historyBytes: Int64, jobs: Int64, queuedBytes: Int64
     }
@@ -292,13 +115,6 @@ final class Library {
         }).first else { throw RelayFailure.storage }
         return value
     }
-    private func contentKey(_ clip: Clip) -> String {
-        if clip.kind == "Text" || clip.kind == "Rich text", let text = clip.text {
-            return "text:" + Codec.hash(Data(text.utf8))
-        }
-        return "bytes:" + Codec.hash(clip.bytes)
-    }
-
     private func insert(_ clip: Clip, source: String, pinned: Bool = false, key: String, received: Bool? = false,
                         captured: Date? = nil) throws {
         var clip = clip
@@ -317,15 +133,15 @@ final class Library {
         try database.write {
             try clip.validate()
             let id = clip.id.uuidString
-            let stored = try database.query("SELECT data FROM clips WHERE id=?", [.text(id)], {self.blob($0,0)}).first
+            let stored = try database.query("SELECT data FROM clips WHERE id=?", [.text(id)], {SQLiteColumn.blob($0,0)}).first
             if let previous = stored {
                 let existing = try Codec.read(Clip.self, previous)
                 guard existing.bytes == clip.bytes, existing.type == clip.type, existing.plain == clip.plain,
                       existing.kind == clip.kind else { throw RelayFailure.invalid }
             } else {
-                let key = contentKey(clip)
+                let key = clip.historyContentKey
                 let duplicate = received ? try database.query("SELECT id FROM clipboard_history WHERE content_key=?", [.text(key)]) {
-                    self.string($0, 0)
+                    SQLiteColumn.text($0, 0)
                 }.first : nil
                 try insert(clip, source: source, key: key, received: received, captured: received ? .now : nil)
                 if let duplicate {
@@ -382,13 +198,13 @@ final class Library {
             var saved: Set<String> = []
             for clip in clips {
                 try clip.validate()
-                let key = contentKey(clip)
+                let key = clip.historyContentKey
                 let incomingID = clip.id.uuidString
                 let previous = try database.query("""
                     SELECT data FROM clips WHERE content_key=? AND (expires IS NULL OR expires > unixepoch())
                     AND received=0 AND id NOT IN (SELECT id FROM hub_history)
                     ORDER BY captured DESC, rowid DESC LIMIT 1
-                    """, [.text(key)]) { self.blob($0, 0) }.first
+                    """, [.text(key)]) { SQLiteColumn.blob($0, 0) }.first
                 let existing = try previous.map { try Codec.read(Clip.self, $0) }
                 let id: String
                 if var existing, existing.type == clip.type, existing.name == clip.name, existing.plain == clip.plain,
@@ -440,7 +256,7 @@ final class Library {
             AND id NOT IN (SELECT clip FROM resend_events JOIN pending ON event=pending.id)
             AND id NOT IN (SELECT id FROM hub_history)
             ORDER BY rowid
-            """) { (self.string($0, 0), sqlite3_column_int64($0, 1)) }
+            """) { (SQLiteColumn.text($0, 0), sqlite3_column_int64($0, 1)) }
         for (id, bytes) in removable where !saved.contains(id) {
             try database.run("DELETE FROM clips WHERE id=?", [.text(id)])
             size -= bytes
@@ -490,16 +306,16 @@ final class Library {
             sqlite3_column_type(statement, column) == SQLITE_NULL
                 ? nil : Date(timeIntervalSince1970: sqlite3_column_double(statement, column))
         }
-        return Summary(id: string(statement, 0), name: string(statement, 1), kind: string(statement, 2),
-                       source: string(statement, 3), pinned: sqlite3_column_int(statement, 4) != 0,
-                       date: date(5), type: sqlite3_column_type(statement, 6) == SQLITE_NULL ? nil : string(statement, 6),
+        return Summary(id: SQLiteColumn.text(statement, 0), name: SQLiteColumn.text(statement, 1), kind: SQLiteColumn.text(statement, 2),
+                       source: SQLiteColumn.text(statement, 3), pinned: sqlite3_column_int(statement, 4) != 0,
+                       date: date(5), type: sqlite3_column_type(statement, 6) == SQLITE_NULL ? nil : SQLiteColumn.text(statement, 6),
                        burn: sqlite3_column_int(statement, 7) != 0, expires: date(8),
                        expirySeconds: sqlite3_column_type(statement, 10) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 10),
                        localOnly: sqlite3_column_int(statement, 9) == 0,
                        received: sqlite3_column_type(statement, 11) == SQLITE_NULL ? nil : sqlite3_column_int(statement, 11) != 0,
                        lastCopied: date(12), historyRank: sqlite3_column_int64(statement, 13),
                        fromHub: sqlite3_column_int(statement, 14) != 0,
-                       sourceDevice: optionalString(statement, 15).flatMap(SourceDevice.init(rawValue:)))
+                       sourceDevice: SQLiteColumn.optionalText(statement, 15).flatMap(SourceDevice.init(rawValue:)))
     }
 
     func hubHistory() throws -> [HubHistoryEntry] {
@@ -507,7 +323,7 @@ final class Library {
         try purgeExpired()
         let entries = try database.query("SELECT id,history_pinned,expires,captured FROM clipboard_history WHERE history_burn=0 AND id NOT IN (SELECT id FROM private_clips) ORDER BY history_pinned DESC,history_rowid DESC") { row in
             let expires = sqlite3_column_type(row, 2) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(row, 2))
-            return UUID(uuidString: self.string(row, 0)).map {
+            return UUID(uuidString: SQLiteColumn.text(row, 0)).map {
                 HubHistoryEntry(id: $0, pinned: sqlite3_column_int(row, 1) != 0, expires: expires,
                                 captured: Date(timeIntervalSince1970: sqlite3_column_double(row, 3)))
             }
@@ -529,7 +345,7 @@ final class Library {
     }
 
     func existingHistoryIDs() throws -> Set<String> {
-        Set(try database.query("SELECT id FROM clips") { self.string($0, 0) })
+        Set(try database.query("SELECT id FROM clips") { SQLiteColumn.text($0, 0) })
     }
 
     func cacheHubClip(_ clip: Clip, entry: HubHistoryEntry, from hub: Peer) throws {
@@ -538,7 +354,7 @@ final class Library {
             let id = clip.id.uuidString
             if try database.query("SELECT 1 FROM clips WHERE id=?", [.text(id)], { _ in true }).isEmpty {
                 try clip.validate()
-                try insert(clip, source: hub.name, pinned: entry.pinned, key: contentKey(clip), received: true)
+                try insert(clip, source: hub.name, pinned: entry.pinned, key: clip.historyContentKey, received: true)
                 try database.run("INSERT INTO hub_history VALUES(?,?,0)", [.text(hub.id), .text(id)])
                 try updateHubMetadata(entry)
             }
@@ -549,7 +365,7 @@ final class Library {
         try database.write {
             guard try directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
             let positions = try database.query("SELECT id,position FROM hub_history WHERE hub=?", [.text(hub.id)]) {
-                (self.string($0, 0), sqlite3_column_int64($0, 1))
+                (SQLiteColumn.text($0, 0), sqlite3_column_int64($0, 1))
             }
             let previous = Dictionary(uniqueKeysWithValues: positions)
             let requested = Set(history.map { $0.id.uuidString })
@@ -615,7 +431,7 @@ final class Library {
             let row = reader.summary(statement)
             if row.name.localizedCaseInsensitiveContains(search) { return row }
             guard sqlite3_column_type(statement, 16) != SQLITE_NULL else { return nil }
-            let clip = try decoder.decode(Clip.self, from: reader.blob(statement, 16))
+            let clip = try decoder.decode(Clip.self, from: SQLiteColumn.blob(statement, 16))
             return clip.text?.localizedCaseInsensitiveContains(search) == true ? row : nil
         }
         return matches.compactMap { $0 }.sorted { first, second in
@@ -627,7 +443,7 @@ final class Library {
     func archiveIDs() throws -> [(id: String, source: String, pinned: Bool, captured: Date)] {
         try purgeExpired()
         return try database.query("SELECT id, source, history_pinned, captured FROM clipboard_history ORDER BY history_rowid") {
-            (self.string($0, 0), self.string($0, 1), sqlite3_column_int($0, 2) != 0,
+            (SQLiteColumn.text($0, 0), SQLiteColumn.text($0, 1), sqlite3_column_int($0, 2) != 0,
              Date(timeIntervalSince1970: sqlite3_column_double($0, 3)))
         }
     }
@@ -642,7 +458,7 @@ final class Library {
             for (clip, source, pinned) in records {
                 try clip.validate()
                 let id = clip.id.uuidString
-                if let previous = try database.query("SELECT data FROM clips WHERE id=?", [.text(id)], { self.blob($0, 0) }).first {
+                if let previous = try database.query("SELECT data FROM clips WHERE id=?", [.text(id)], { SQLiteColumn.blob($0, 0) }).first {
                     let existing = try Codec.read(Clip.self, previous)
                     guard existing.bytes == clip.bytes, existing.type == clip.type, existing.plain == clip.plain,
                           existing.kind == clip.kind else {
@@ -650,7 +466,7 @@ final class Library {
                     }
                     continue
                 }
-                try insert(clip, source: source, pinned: pinned, key: contentKey(clip), received: nil)
+                try insert(clip, source: source, pinned: pinned, key: clip.historyContentKey, received: nil)
                 if sendToPeers { try database.run("INSERT INTO share_send SELECT ?, id FROM effective_peers", [.text(id)]) }
                 added += 1
             }
@@ -660,7 +476,7 @@ final class Library {
         }
     }
     func sharedSends(_ peer: Peer) throws -> [String] {
-        try database.query("SELECT id FROM share_send WHERE peer=? ORDER BY rowid LIMIT 30", [.text(peer.id)]) { self.string($0, 0) }
+        try database.query("SELECT id FROM share_send WHERE peer=? ORDER BY rowid LIMIT 30", [.text(peer.id)]) { SQLiteColumn.text($0, 0) }
     }
     func completeSharedSend(_ id: String, to peer: Peer) throws {
         try database.run("DELETE FROM share_send WHERE id=? AND peer=?", [.text(id), .text(peer.id)])
@@ -677,13 +493,9 @@ final class Library {
             return false
         }
     }
-    private func readClip(_ id: String) throws -> Clip {
-        guard let data = try database.query("SELECT data FROM clips WHERE id=?",[.text(id)],{self.blob($0,0)}).first else {throw RelayFailure.invalid}
-        return try Codec.read(Clip.self,data)
-    }
     private func storedClip(_ statement: OpaquePointer) throws -> Clip {
-        var clip = try Codec.read(Clip.self, blob(statement, 0))
-        clip.sourceDevice = optionalString(statement, 1) ?? clip.sourceDevice
+        var clip = try Codec.read(Clip.self, SQLiteColumn.blob(statement, 0))
+        clip.sourceDevice = SQLiteColumn.optionalText(statement, 1) ?? clip.sourceDevice
         return clip
     }
     func clip(_ id: String) throws -> Clip {
@@ -735,7 +547,7 @@ final class Library {
         let condition = "expires <= CAST(? AS REAL)" + (hours > 0 ? " OR (pinned=0 AND captured <= CAST(? AS REAL))" : "")
         let args: [Value] = [.text(String(now))] + (hours > 0 ? [.text(String(cutoff))] : [])
         database.lock(); defer { database.unlock() }
-        let ids = try database.query("SELECT id FROM clips WHERE " + condition, args) { self.string($0, 0) }
+        let ids = try database.query("SELECT id FROM clips WHERE " + condition, args) { SQLiteColumn.text($0, 0) }
         guard !ids.isEmpty else { return false }
         try database.write {
             for id in ids {
@@ -796,7 +608,7 @@ final class Library {
 
     private func removeMatchingClips(_ id: String) throws {
         let ids = try database.query("SELECT id FROM clips WHERE content_key=(SELECT content_key FROM clips WHERE id=?)", [.text(id)]) {
-            self.string($0, 0)
+            SQLiteColumn.text($0, 0)
         }
         for id in ids { try removeClip(id) }
     }
@@ -820,13 +632,13 @@ final class Library {
             try setLANAddress(address, peer: peer)
         }
     }
-    func peers()throws->[Peer] {try database.query("SELECT card FROM effective_peers"){self.blob($0,0)}.map{try Codec.read(Peer.self,$0)}}
+    func peers()throws->[Peer] {try database.query("SELECT card FROM effective_peers"){SQLiteColumn.blob($0,0)}.map{try Codec.read(Peer.self,$0)}}
     func directPeers() throws -> [Peer] {
-        try database.query("SELECT card FROM peers ORDER BY id"){self.blob($0,0)}.map{try Codec.read(Peer.self,$0)}
+        try database.query("SELECT card FROM peers ORDER BY id"){SQLiteColumn.blob($0,0)}.map{try Codec.read(Peer.self,$0)}
     }
     func trustedDirectoryDevices() throws -> [Peer] {
         try database.query("SELECT card FROM peers JOIN trusted_directory_devices ON owner=id ORDER BY id") {
-            self.blob($0,0)
+            SQLiteColumn.blob($0,0)
         }.map { try Codec.read(Peer.self, $0) }
     }
     func setDirectoryTrust(_ trusted: Bool, for owner: String) throws {
@@ -843,7 +655,7 @@ final class Library {
     }
     func publishedDirectory(_ nonce: UUID, requester: String) throws -> MemberDirectory {
         let rows = try database.query("SELECT value,card FROM directory_revision CROSS JOIN peers WHERE EXISTS(SELECT 1 FROM peers WHERE id=?) ORDER BY id LIMIT 13",
-                             [.text(requester)]) { (sqlite3_column_int64($0,0),self.blob($0,1)) }
+                             [.text(requester)]) { (sqlite3_column_int64($0,0),SQLiteColumn.blob($0,1)) }
         guard let revision = rows.first?.0, rows.count <= 12 else { throw RelayFailure.unavailable }
         return MemberDirectory(nonce: nonce, revision: revision, members: try rows.map { try Codec.read(Peer.self, $0.1) })
     }
@@ -858,7 +670,7 @@ final class Library {
         try database.write {
             guard try trustedDirectoryDevices().contains(owner) else { throw RelayFailure.unauthorized }
             if let old = try database.query("SELECT revision,digest FROM directory_state WHERE owner=?", [.text(owner.id)], {
-                (sqlite3_column_int64($0,0),self.string($0,1))
+                (sqlite3_column_int64($0,0),SQLiteColumn.text($0,1))
             }).first {
                 guard update.revision > old.0 || update.revision == old.0 && digest == old.1 else { throw RelayFailure.unauthorized }
             }
@@ -883,7 +695,7 @@ final class Library {
     }
     func unpair(_ peer:Peer)throws {
         try database.write {
-            let copies = try database.query("SELECT id FROM hub_history WHERE hub=?", [.text(peer.id)]) { self.string($0, 0) }
+            let copies = try database.query("SELECT id FROM hub_history WHERE hub=?", [.text(peer.id)]) { SQLiteColumn.text($0, 0) }
             for id in copies { try removeHubCopy(id, from: peer) }
             let wasDirectory = try trustedDirectoryDevices().contains { $0.id == peer.id }
             try database.run("DELETE FROM peers WHERE id=?",[.text(peer.id)])
@@ -899,7 +711,7 @@ final class Library {
         }
     }
     func lanAddress(_ peer: Peer) throws -> String {
-        try database.query("SELECT address FROM lan_addresses WHERE peer=?", [.text(peer.id)]) { self.string($0, 0) }.first ?? ""
+        try database.query("SELECT address FROM lan_addresses WHERE peer=?", [.text(peer.id)]) { SQLiteColumn.text($0, 0) }.first ?? ""
     }
     func setLANAddress(_ value: String, peer: Peer) throws {
         guard try peers().contains(peer) else { throw RelayFailure.unauthorized }
@@ -909,11 +721,11 @@ final class Library {
         try database.run("INSERT OR IGNORE INTO pending SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM effective_peers WHERE id=?) AND (SELECT COALESCE(SUM(length(wire)),0) FROM pending) + ? <= 100000000",[.text(id),.text(peer.id),.bytes(wire),.text(peer.id),.text(String(wire.count))])
         guard try pending(id,peer:peer) != nil else {throw RelayFailure.storage}
     }
-    func pending(_ id:String,peer:Peer)throws->Data? {try database.query("SELECT wire FROM pending WHERE id=? AND peer=?",[.text(id),.text(peer.id)]){self.blob($0,0)}.first}
-    func pendingIDs(_ peer:Peer)throws->[String] {try database.query("SELECT id FROM pending WHERE peer=? ORDER BY rowid LIMIT 30",[.text(peer.id)]){self.string($0,0)}}
+    func pending(_ id:String,peer:Peer)throws->Data? {try database.query("SELECT wire FROM pending WHERE id=? AND peer=?",[.text(id),.text(peer.id)]){SQLiteColumn.blob($0,0)}.first}
+    func pendingIDs(_ peer:Peer)throws->[String] {try database.query("SELECT id FROM pending WHERE peer=? ORDER BY rowid LIMIT 30",[.text(peer.id)]){SQLiteColumn.text($0,0)}}
     func deliveryEvent(_ id: String, to peer: Peer) throws -> String {
         try database.query("SELECT event FROM resend_events WHERE clip=? AND peer=?", [.text(id), .text(peer.id)]) {
-            self.string($0, 0)
+            SQLiteColumn.text($0, 0)
         }.first ?? id
     }
     func deliveryStates(_ id: String) throws -> [String: DeliveryState] {
@@ -926,7 +738,7 @@ final class Library {
             UNION ALL SELECT events.peer, 'pending' FROM events JOIN pending p ON p.id=event AND p.peer=events.peer
             UNION ALL SELECT events.peer, 'pending' FROM events JOIN share_send s ON s.id=event AND s.peer=events.peer
             """, [.text(id), .text(id), .text(id)]) {
-                (self.string($0, 0), DeliveryState(rawValue: self.string($0, 1)) ?? .pending)
+                (SQLiteColumn.text($0, 0), DeliveryState(rawValue: SQLiteColumn.text($0, 1)) ?? .pending)
             }
         return Dictionary(rows, uniquingKeysWith: { $1 })
     }
@@ -1017,7 +829,7 @@ final class Library {
     }
     func terminalReceipts(to peer: Peer) throws -> [(id: String, wire: Data)] {
         try database.query("SELECT id,wire FROM receipt_outbox WHERE peer=? ORDER BY rowid LIMIT 30", [.text(peer.id)]) {
-            (self.string($0, 0), self.blob($0, 1))
+            (SQLiteColumn.text($0, 0), SQLiteColumn.blob($0, 1))
         }
     }
     func removeTerminalReceipt(_ id: String, to peer: Peer) throws {
@@ -1033,17 +845,17 @@ final class Library {
             AND (SELECT COALESCE(SUM(length(wire)),0) FROM forward)+? <= 60000000
             """, key + [.bytes(wire), .text(origin), .text(peer), .text(String(wire.count))])
         guard try database.query("SELECT wire FROM forward WHERE id=? AND origin=? AND peer=?", key, {
-            self.blob($0, 0)
+            SQLiteColumn.blob($0, 0)
         }).first == wire else { throw RelayFailure.storage }
     }
     func forwards(to peer: Peer) throws -> [(id: String, origin: String)] {
         try database.query("SELECT id,origin FROM forward WHERE peer=? ORDER BY rowid LIMIT 30", [.text(peer.id)]) {
-            (self.string($0, 0), self.string($0, 1))
+            (SQLiteColumn.text($0, 0), SQLiteColumn.text($0, 1))
         }
     }
     func forward(_ id: String, origin: String, to peer: Peer) throws -> Data? {
         try database.query("SELECT wire FROM forward WHERE id=? AND origin=? AND peer=?", [.text(id), .text(origin), .text(peer.id)]) {
-            self.blob($0, 0)
+            SQLiteColumn.blob($0, 0)
         }.first
     }
     func forwarded(_ id: String, origin: String, to peer: Peer) throws {

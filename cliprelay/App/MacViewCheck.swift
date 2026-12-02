@@ -22,6 +22,7 @@ enum MacViewCheck {
         defer { try? FileManager.default.removeItem(at: root) }
         try QA.testHistoryDuplicates(in: root.appendingPathComponent("duplicates"))
         try QA.testCloudConfiguration()
+        try QA.testOldLibraryMigration(in: root.appendingPathComponent("original-library"))
         try QA.testLibraryRollback(in: root.appendingPathComponent("rollback"))
         try QA.testSourceDevices(in: root.appendingPathComponent("source-devices"))
         guard SourceDevice.allCases.allSatisfy({
