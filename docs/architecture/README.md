@@ -26,7 +26,7 @@ flowchart LR
 | 原生短语 | `Shared/PhraseStore.swift` 管理短语校验、容量、排序、分页和写入。键盘、备份和旧库迁移使用同一存储接口。Library 将备份里的短语和历史条目放在同一事务中。 | Mac 后台套件和备份回归 |
 | 原生配对与设备目录 | `Shared/PeerDirectory.swift` 拥有直接配对、当前可用设备、可信目录和局域网地址。目录变更在写事务中清理失去信任的发送任务。撤销配对时 Library 在同一事务中移除该设备的历史缓存。 | `--network-qa` |
 | 原生协议与设备身份 | `Shared/Wire.swift` 拥有条目、配对与加密信封的数据契约。身份与中继凭据分别用 Keychain 保存。 | `scripts/verify.mjs`、`--network-qa` |
-| 原生传输与失败恢复 | `Shared/Transport.swift` 的 `Exchange` 运行局域网发现、配对、接力和回执。`Shared/LANFrame.swift` 管理 TCP 帧及单次请求的完成、超时和取消。`Shared/Cloud.swift` 拥有 HTTPS 中继、配置与凭据。`Shared/DeliveryQueue.swift` 管理待发数据、重发、回执和租约。`Shared/Synchronization.swift` 拥有一次同步的发送、接收与回执顺序。应用与扩展各自决定何时触发同步。 | `--network-qa`、`scripts/verify.mjs --local-only` 或 `--duplex-only` |
+| 原生传输与失败恢复 | `Shared/Transport.swift` 的 `Exchange` 运行局域网发现、配对、接力和回执，并拥有监听器的启动、失败和活动端口。Mac 和 iOS 共用启动入口，各自显示错误。`Shared/LANFrame.swift` 管理 TCP 帧及单次请求的完成、超时和取消。`Shared/Cloud.swift` 拥有 HTTPS 中继、配置与凭据。`Shared/DeliveryQueue.swift` 管理待发数据、重发、回执和租约。`Shared/Synchronization.swift` 拥有一次同步的发送、接收与回执顺序。应用与扩展各自决定何时触发同步。 | `--network-qa`、`scripts/verify.mjs --local-only` 或 `--duplex-only` |
 | 原生权限与偏好 | 系统粘贴板、局域网、相机和键盘授权由系统控制。 `project.yml` 定义 iOS App Group 标识，`Shared/AppGroup.swift` 为运行时解析该配置。 `ClipRelayPreferences` 定义采集、历史隐私、发现与同步开关的键及默认值。SwiftUI 和后台逻辑共用这些定义。 | `--keyboard-setup-qa`、`--history-ui-qa` |
 | 密文中继 | `cliprelay/cloud/relay.js` 处理 HTTP 和投递、读取授权。R2 拥有过期密文。 `cliprelay/cloud/wrangler.jsonc` 定义资源绑定及默认检测主机。 | `cliprelay/cloud/deploy.sh`、`scripts/verify-cloud.mjs` |
 | 发布与工具 | `cliprelay/project.yml` 定义原生 target、签名和 Bundle ID。根目录 `scripts/build.sh` 是原生构建入口。项目内 `cliprelay/build.sh` 实现本地构建。 | 浏览器与 Apple 测试在后台执行 |

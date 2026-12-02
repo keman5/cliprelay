@@ -22,7 +22,6 @@ import Network
             #endif
         }
     }
-    @Published var ready = false
     @Published var busy = false
     private var syncSchedule = SyncSchedule()
     #if os(iOS)
@@ -162,7 +161,7 @@ import Network
                 self?.pollClipboard()
                 self?.syncIfDue()
             }
-            startMacListener()
+            startNetworking()
             #endif
         } catch {
             #if os(macOS)
@@ -212,13 +211,7 @@ import Network
         ClipRelayPreferences.defaults.set(route, forKey: "phone.lastRoute")
     }
 
-    func startNetworking() {
-        guard !ready, let transfer else { return }
-        transfer.listenerChanged = { [weak self] error in
-            if let error { self?.ready = false; self?.notice = error.localizedDescription }
-        }
-        do { try transfer.start(); ready = true }
-        catch { notice = error.localizedDescription }
+    private func monitorPhoneWiFi() {
         guard phoneWiFi == nil else { return }
         let monitor = NWPathMonitor(requiredInterfaceType: .wifi)
         monitor.pathUpdateHandler = { [weak self] path in
@@ -235,7 +228,7 @@ import Network
 
     func refreshPhoneDiscovery() {
         guard !peers.isEmpty, ClipRelayPreferences.discoveryEnabled else { return }
-        if ready {
+        if transfer?.hasListener == true {
             transfer?.restartBrowsing()
         } else { startNetworking() }
     }
@@ -254,6 +247,29 @@ import Network
         if syncSchedule.phoneReconnectIsDue(busy: busy) { startQuietSync() }
     }
     #endif
+    func startNetworking(port: UInt16 = 0) {
+        guard let transfer, !transfer.hasListener else { return }
+        #if os(macOS)
+        listenerIssue = nil
+        #endif
+        transfer.listenerChanged = { [weak self] error in
+            self?.updateListenerFeedback(error)
+        }
+        do { try transfer.start(port: port) }
+        catch { updateListenerFeedback(error) }
+        #if os(iOS)
+        monitorPhoneWiFi()
+        #endif
+    }
+
+    private func updateListenerFeedback(_ error: Error?) {
+        #if os(macOS)
+        listenerIssue = error?.localizedDescription
+        #else
+        if let error { notice = error.localizedDescription }
+        #endif
+    }
+
     func operation(_ body:()throws->Void) {do{try body();notice="";reload()}catch{notice=error.localizedDescription}}
     @discardableResult func save(_ clips: [Clip]) throws -> Set<String> {
         guard let library else { throw RelayFailure.storage }
@@ -351,17 +367,6 @@ import Network
         guard route != lastTransferRoute else { return }
         lastTransferRoute = route
         clipboardSettings.set(route, forKey: "mac.lastTransferRoute")
-    }
-
-    func startMacListener(port: UInt16 = 0) {
-        guard let transfer else { return }
-        listenerIssue = nil
-        transfer.listenerChanged = { [weak self] error in
-            self?.ready = error == nil
-            self?.listenerIssue = error?.localizedDescription
-        }
-        do { try transfer.start(port: port) }
-        catch { ready = false; listenerIssue = error.localizedDescription }
     }
 
     func showMacFeedback(_ message: String, at target: String) {

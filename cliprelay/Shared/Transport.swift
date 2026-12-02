@@ -60,9 +60,19 @@ final class Exchange {
         self.directoryAllowed = directoryAllowed
         self.transferAllowed = transferAllowed
     }
-    func start(port: UInt16=0) throws {
-        let preferred = UInt16(me.peer.id.prefix(4), radix: 16) ?? 0
-        let port = NWEndpoint.Port(rawValue: port == 0 ? (49_152 + preferred % 16_383) : port)!
+    func start(port: UInt16 = 0) throws {
+        try io.sync {
+            guard listener == nil else { return }
+            let preferred = UInt16(me.peer.id.prefix(4), radix: 16) ?? 0
+            let number = port == 0 ? (49_152 + preferred % 16_383) : port
+            let listener = try makeListener(port: NWEndpoint.Port(rawValue: number)!)
+            self.listener = listener
+            listener.start(queue: io)
+        }
+        if ClipRelayPreferences.discoveryEnabled { startBrowsing() }
+    }
+
+    private func makeListener(port: NWEndpoint.Port) throws -> NWListener {
         let listener = try NWListener(using:.tcp,on:port)
         listener.stateUpdateHandler = { [weak self, weak listener] state in
             guard let self, let listener else { return }
@@ -79,7 +89,12 @@ final class Exchange {
             case .failed(let error):
                 listener.cancel()
                 DispatchQueue.main.async {
-                    guard self.io.sync(execute: { self.listener === listener }) else { return }
+                    let wasCurrent = self.io.sync {
+                        guard self.listener === listener else { return false }
+                        self.listener = nil
+                        return true
+                    }
+                    guard wasCurrent else { return }
                     self.advertisement?.stop()
                     self.advertisement = nil
                     self.listenerChanged?(error)
@@ -101,8 +116,7 @@ final class Exchange {
                 } catch {c.cancel()}
             }
         }
-        io.sync { self.listener = listener; listener.start(queue: io) }
-        if ClipRelayPreferences.discoveryEnabled { startBrowsing() }
+        return listener
     }
 
     private func publishLAN(_ port: UInt16, inviting: Bool) {
@@ -198,6 +212,7 @@ final class Exchange {
     }
     deinit {advertisement?.stop();listener?.cancel();browser?.cancel()}
     func discovered() -> [String] {io.sync {Array(endpoints.keys)}}
+    var hasListener: Bool { io.sync { listener != nil } }
     var listeningPort: UInt16? { io.sync { listener?.port?.rawValue } }
     static func localEndpoint(_ text: String) -> NWEndpoint? {
         let parts = text.split(separator: ":", omittingEmptySubsequences: false)

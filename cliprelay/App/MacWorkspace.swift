@@ -112,7 +112,7 @@ struct MacWorkspace: View {
                         Text("Paused until \(until, format: .dateTime.hour().minute())")
                     }
                     if let issue = model.listenerIssue {
-                        Button("Retry LAN listener") { model.startMacListener() }.help(issue)
+                        Button("Retry LAN listener") { model.startNetworking() }.help(issue)
                     }
                     TimelineView(.periodic(from: .now, by: 2)) { _ in
                         let nearby = model.macNearbyPeers.count
@@ -324,8 +324,8 @@ struct MacAppearance: ViewModifier {
 
 extension Model {
     var macNearbyPeers: [Peer] {
-        guard ready else { return [] }
-        let discovered = Set(transfer?.discovered() ?? [])
+        guard let transfer, transfer.listeningPort != nil else { return [] }
+        let discovered = Set(transfer.discovered())
         return peers.filter { discovered.contains($0.service) }
     }
 

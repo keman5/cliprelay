@@ -211,7 +211,6 @@ enum QA {
                 let phone = await MainActor.run {
                     let model = Model()
                     model.transfer = ex
-                    model.ready = true
                     model.busy = true
                     model.reload()
                     return model
@@ -863,9 +862,9 @@ enum QA {
     @MainActor private static func testListenerRecovery(_ exchange: Exchange, occupiedPort: UInt16) async throws {
         let model = Model()
         model.transfer = exchange
-        model.startMacListener(port: occupiedPort)
+        model.startNetworking(port: occupiedPort)
         for _ in 0..<100 where model.listenerIssue == nil { try await Task.sleep(for: .milliseconds(30)) }
-        guard model.listenerIssue != nil, !model.ready else {
+        guard model.listenerIssue != nil, !exchange.hasListener else {
             print("FAIL listener recovery fixture did not observe the occupied-port error")
             throw RelayFailure.invalid
         }
@@ -873,13 +872,15 @@ enum QA {
         try model.save([clip])
         model.reload()
         guard model.macHistoryRows.first?.id == clip.id.uuidString else { throw RelayFailure.invalid }
-        model.startMacListener(port: 48243)
-        for _ in 0..<100 where !model.ready { try await Task.sleep(for: .milliseconds(30)) }
-        guard model.ready, model.listenerIssue == nil else {
-            print("FAIL listener recovery fixture did not reach the ready state after retry")
+        model.startNetworking(port: 48243)
+        try exchange.start(port: occupiedPort)
+        for _ in 0..<100 where exchange.listeningPort != 48243 { try await Task.sleep(for: .milliseconds(30)) }
+        try exchange.start(port: occupiedPort)
+        guard exchange.listeningPort == 48243, model.listenerIssue == nil else {
+            print("FAIL listener recovery fixture did not keep the active port across repeated starts")
             throw RelayFailure.invalid
         }
-        print("PASS listener failure preserves local history and retry restores listening")
+        print("PASS listener failure preserves local history, retry restores listening, and repeated starts preserve the active port")
     }
 
     static func testForwarding(in dir: URL) async throws {
