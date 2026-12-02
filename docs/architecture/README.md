@@ -18,7 +18,7 @@ flowchart LR
 
 | 范围 | 权威实现和状态所有权 | 运行或验证入口 |
 | --- | --- | --- |
-| 网页 UI 与会话 | `ClipboardComposer` 持有录入草稿和反馈。`src/App.tsx` 持有跨录入和历史的分类选择、筛选及工作区交互。`src/utils/useWorkspace.ts` 持有当前会话、写入串行化和服务端版本。 | `scripts/verify-browser.mjs` |
+| 网页 UI 与会话 | `ClipboardComposer` 持有录入草稿和反馈。`historyView.ts` 定义历史筛选与分页的状态转换。`src/App.tsx` 协调跨录入和历史的分类选择及工作区交互。`src/utils/useWorkspace.ts` 持有当前会话、写入串行化和服务端版本。 | `scripts/verify-browser.mjs` |
 | 网页领域与 API | `shared/clipnote.ts` 定义会话和工作区 JSON、账号与内容限制及请求校验。 `src/utils/clipboardLogic.ts` 定义浏览器条目编辑和时间线。 `worker/index.ts` 路由并执行 HTTP 入口约束，`worker/session.ts` 拥有账号认证、Cookie 与登录锁定。 `src/utils/api.ts` 处理浏览器请求。 | `npm run lint`、`npm test`、`scripts/verify-api.mjs` |
 | 网页持久化与配置 | D1 迁移负责表结构。 `worker/workspace.ts` 用账号和版本保护批量工作区写入，并在一个 D1 读取批次中生成一致的工作区快照。 `wrangler.jsonc` 定义运行绑定。 | 根目录 `build.sh`、`deploy.sh` |
 | 原生 UI 与主应用状态 | `App.swift` 中的主线程 `Model` 持有运行中的同步实例、页面投影和通知。Mac 工作区、菜单栏和 iOS 历史分别拥有各自的交互状态，统一使用 Library 的历史投影与搜索。键盘保留针对小窗口的分页。 | `scripts/build.sh --mac-view-qa` 和 iOS UI tests |

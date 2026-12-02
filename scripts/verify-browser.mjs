@@ -56,6 +56,38 @@ try {
   await page.reload();
   await page.getByText('同一个会话的第二次保存', { exact: true }).waitFor();
   await page.getByText('后台 Edge 验证：真实账号持久化', { exact: true }).waitFor();
+
+  await page.getByRole('navigation', { name: '主导航' })
+    .getByRole('button', { name: '分类管理', exact: true }).click();
+  const categories = page.getByRole('dialog', { name: '分类管理' });
+  await categories.getByLabel('新增分类名称').fill('回归分类');
+  await categories.getByRole('button', { name: '新增分类', exact: true }).click();
+  await categories.getByText('回归分类', { exact: true }).waitFor();
+  await categories.getByRole('button', { name: '完成', exact: true }).click();
+  await page.locator('#composer-category-select').selectOption('回归分类');
+  for (let index = 1; index <= 4; index++) {
+    await composer.fill(`分类筛选回归 ${index}`);
+    await composerTags.fill('组合筛选');
+    await composer.press('Enter');
+    await page.getByRole('status').filter({ hasText: '已归档至' }).waitFor();
+  }
+  await page.locator('#page-size-select').selectOption('5');
+  const currentPage = page.locator('[aria-current="page"]');
+  await page.getByRole('button', { name: '下一页', exact: true }).click();
+  assert.equal(await currentPage.innerText(), '2');
+  const search = page.getByRole('searchbox');
+  await search.fill('分类筛选回归');
+  assert.equal(await currentPage.innerText(), '1');
+  await page.getByText('筛选结果 4 条', { exact: true }).waitFor();
+  await page.getByRole('tab', { name: /^回归分类 \(4\)$/ }).click();
+  await page.getByRole('button', { name: /^#组合筛选$/ }).first().click();
+  await page.getByRole('button', { name: /^标签: #组合筛选$/ }).waitFor();
+  await search.fill('没有匹配');
+  await page.getByRole('button', { name: '重置全部筛选条件', exact: true }).click();
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await currentPage.innerText(), '1');
+  await page.getByText('筛选结果 6 条', { exact: true }).waitFor();
+
   await composer.fill('重新登录前的草稿');
   await composerTags.fill('登录后清空');
   await page.getByRole('button', { name: /切换账号/ }).click();
@@ -73,11 +105,13 @@ try {
   await page.locator('#auth-username-input').fill(username);
   await page.locator('#auth-password-input').fill(password);
   await page.getByRole('button', { name: '立即登录', exact: true }).click();
+  await page.getByText('分类筛选回归 4', { exact: true }).waitFor();
+  await search.fill('后台 Edge 验证：真实账号持久化');
   await page.getByText('后台 Edge 验证：真实账号持久化', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await context.close();
-  console.log('PASS: background Microsoft Edge registration, sequential saves, stale-tab conflict, reload, logout/login, mobile width, no JS errors');
+  console.log('PASS: Edge registration, saves, stale-tab conflict, history filters and pagination, reauthentication, persistence, and mobile width');
   console.log('Test user (cleanup via D1): ' + username);
 } finally { await browser.close(); }

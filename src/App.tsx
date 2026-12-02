@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useReducer, useState } from 'react';
 import {
   Search,
   Trash2,
@@ -29,6 +29,7 @@ import { AuthModal } from './components/AuthModal';
 import { CategoryManagerModal } from './components/CategoryManagerModal';
 
 import { DEFAULT_CATEGORY, INITIAL_LOCKOUT_HOURS, LOGIN_FAILURE_LIMIT, MAX_CONTENT_LENGTH, MAX_ITEMS_PER_ACCOUNT, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, type AuthMode, type ClipboardItem } from '../shared/clipnote';
+import { initialHistoryView, reduceHistoryView } from './utils/historyView';
 import { useWorkspace } from './utils/useWorkspace';
 
 export default function App() {
@@ -39,13 +40,8 @@ export default function App() {
   const [composerCategory, setComposerCategory] = useState(DEFAULT_CATEGORY);
   const [composerSession, setComposerSession] = useState(0);
 
-  // Filter & Pagination state
-  const [categoryTab, setCategoryTab] = useState<string>('ALL');
-  const [timelineKey, setTimelineKey] = useState<string>('ALL');
-  const [tagFilter, setTagFilter] = useState<string>('');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(8);
+  const [history, dispatchHistory] = useReducer(reduceHistoryView, initialHistoryView);
+  const { categoryTab, timelineKey, tagFilter, searchQuery, pageSize } = history;
 
   // UI Modals & Confirmation state
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
@@ -56,7 +52,7 @@ export default function App() {
   const handleAuth = async (mode: AuthMode, username: string, password: string, remember: boolean) => {
     const result = await authenticate(mode, username, password, remember);
     if (result.ok) {
-      setCategoryTab('ALL'); setTimelineKey('ALL'); setTagFilter(''); setPage(1);
+      dispatchHistory({ type: 'authenticate' });
       setComposerSession((session) => session + 1);
       setIsAuthModalOpen(false);
     }
@@ -75,8 +71,7 @@ export default function App() {
     const { result, saved } = change;
     if (!result.ok) return { error: result.error };
     if (!saved) return;
-    setTimelineKey('ALL');
-    setPage(1);
+    dispatchHistory({ type: 'filter', filters: { timelineKey: 'ALL' } });
     return { category: result.item.category, count: result.account.items.length };
   };
 
@@ -109,7 +104,7 @@ export default function App() {
     const change = await editAccount((account) => clearAllClipboardItems(account, categoryTab));
     if (!change?.saved) return;
     setConfirmClearAll(false);
-    setPage(1);
+    dispatchHistory({ type: 'page', page: 1 });
   };
 
   const handleAddTag = (itemId: string, tag: string) => editAccount((account) => addTagToItem(account, itemId, tag));
@@ -129,7 +124,7 @@ export default function App() {
     if (!change) return { valid: false, error: '未登录' };
     if (change.result.valid) {
       if (!change.saved) return { valid: false, error: '保存失败，请查看页面提示后重试' };
-      if (categoryTab === oldName) setCategoryTab(newName.trim());
+      dispatchHistory({ type: 'replaceCategory', previous: oldName, category: newName.trim() });
       if (composerCategory === oldName) setComposerCategory(newName.trim());
     }
     return change.result;
@@ -138,7 +133,7 @@ export default function App() {
   const handleDeleteCategory = (name: string) => {
     if (!currentUser) return;
     void editAccount((account) => deleteCategory(account, name));
-    if (categoryTab === name) setCategoryTab('ALL');
+    dispatchHistory({ type: 'replaceCategory', previous: name, category: 'ALL' });
     if (composerCategory === name) setComposerCategory(DEFAULT_CATEGORY);
   };
 
@@ -148,14 +143,7 @@ export default function App() {
   const timelineBuckets = buildTimelineBuckets(allItems);
   const favoriteCount = allItems.filter((it) => it.favorite).length;
 
-  const paginated = filterAndPaginateItems(allItems, {
-    categoryTab,
-    timelineKey,
-    tagFilter,
-    searchQuery,
-    page,
-    pageSize,
-  });
+  const paginated = filterAndPaginateItems(allItems, history);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAFAFA] text-neutral-900">
@@ -166,11 +154,7 @@ export default function App() {
           href="#top"
           onClick={(e) => {
             e.preventDefault();
-            setCategoryTab('ALL');
-            setTimelineKey('ALL');
-            setTagFilter('');
-            setSearchQuery('');
-            setPage(1);
+            dispatchHistory({ type: 'reset' });
           }}
           className="text-base font-bold tracking-tight text-neutral-900 whitespace-nowrap shrink-0"
         >
@@ -185,9 +169,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              setCategoryTab('ALL');
-              setTimelineKey('ALL');
-              setPage(1);
+              dispatchHistory({ type: 'filter', filters: { categoryTab: 'ALL', timelineKey: 'ALL' } });
             }}
             className={`hover:text-neutral-900 transition-colors whitespace-nowrap shrink-0 ${
               categoryTab === 'ALL' && timelineKey === 'ALL'
@@ -200,8 +182,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              setCategoryTab('FAVORITES');
-              setPage(1);
+              dispatchHistory({ type: 'filter', filters: { categoryTab: 'FAVORITES' } });
             }}
             className={`hover:text-neutral-900 transition-colors whitespace-nowrap shrink-0 ${
               categoryTab === 'FAVORITES'
@@ -274,8 +255,7 @@ export default function App() {
               username={currentUser.username}
               rememberMe={rememberMe}
               onSelectTimeline={(key) => {
-                setTimelineKey(key);
-                setPage(1);
+                dispatchHistory({ type: 'filter', filters: { timelineKey: key } });
               }}
             />
 
@@ -307,8 +287,7 @@ export default function App() {
                       role="tab"
                       aria-selected={categoryTab === 'ALL'}
                       onClick={() => {
-                        setCategoryTab('ALL');
-                        setPage(1);
+                        dispatchHistory({ type: 'filter', filters: { categoryTab: 'ALL' } });
                       }}
                       className={`py-1.5 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                         categoryTab === 'ALL'
@@ -324,8 +303,7 @@ export default function App() {
                       role="tab"
                       aria-selected={categoryTab === 'FAVORITES'}
                       onClick={() => {
-                        setCategoryTab('FAVORITES');
-                        setPage(1);
+                        dispatchHistory({ type: 'filter', filters: { categoryTab: 'FAVORITES' } });
                       }}
                       className={`py-1.5 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                         categoryTab === 'FAVORITES'
@@ -346,8 +324,7 @@ export default function App() {
                           role="tab"
                           aria-selected={isActive}
                           onClick={() => {
-                            setCategoryTab(cat);
-                            setPage(1);
+                            dispatchHistory({ type: 'filter', filters: { categoryTab: cat } });
                           }}
                           className={`py-1.5 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                             isActive
@@ -384,8 +361,7 @@ export default function App() {
                         type="search"
                         value={searchQuery}
                         onChange={(e) => {
-                          setSearchQuery(e.target.value);
-                          setPage(1);
+                          dispatchHistory({ type: 'filter', filters: { searchQuery: e.target.value } });
                         }}
                         placeholder="搜索内容、分类或 #标签..."
                         className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-neutral-200 rounded-md focus:outline-none focus:border-neutral-900"
@@ -397,8 +373,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => {
-                          setTimelineKey('ALL');
-                          setPage(1);
+                          dispatchHistory({ type: 'filter', filters: { timelineKey: 'ALL' } });
                         }}
                         className="text-xs text-neutral-700 hover:text-neutral-950 inline-flex items-center gap-1 underline underline-offset-4 whitespace-nowrap"
                       >
@@ -414,8 +389,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => {
-                          setTagFilter('');
-                          setPage(1);
+                          dispatchHistory({ type: 'filter', filters: { tagFilter: '' } });
                         }}
                         className="text-xs font-mono text-neutral-700 hover:text-neutral-950 inline-flex items-center gap-1 underline underline-offset-4 whitespace-nowrap"
                       >
@@ -487,8 +461,7 @@ export default function App() {
                         onAddTag={handleAddTag}
                         onRemoveTag={handleRemoveTag}
                         onSelectTagFilter={(t) => {
-                          setTagFilter(t);
-                          setPage(1);
+                          dispatchHistory({ type: 'filter', filters: { tagFilter: t } });
                         }}
                       />
                     ))}
@@ -508,11 +481,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => {
-                          setCategoryTab('ALL');
-                          setTimelineKey('ALL');
-                          setTagFilter('');
-                          setSearchQuery('');
-                          setPage(1);
+                          dispatchHistory({ type: 'reset' });
                         }}
                         className="py-1.5 px-3.5 text-xs font-medium text-neutral-900 bg-neutral-100 hover:bg-neutral-200 rounded-md transition-colors"
                       >
@@ -537,8 +506,7 @@ export default function App() {
                       id="page-size-select"
                       value={pageSize}
                       onChange={(e) => {
-                        setPageSize(Number(e.target.value));
-                        setPage(1);
+                        dispatchHistory({ type: 'filter', filters: { pageSize: Number(e.target.value) } });
                       }}
                       className="bg-white border border-neutral-200 rounded px-2 py-1 text-xs font-mono tabular-nums focus:outline-none focus:border-neutral-900"
                     >
@@ -554,7 +522,7 @@ export default function App() {
                     <button
                       type="button"
                       disabled={paginated.currentPage <= 1}
-                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      onClick={() => dispatchHistory({ type: 'page', page: paginated.currentPage - 1 })}
                       aria-label="上一页"
                       className="py-1 px-2.5 border border-neutral-200 bg-white rounded hover:bg-neutral-100 disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1 transition-colors whitespace-nowrap"
                     >
@@ -571,7 +539,7 @@ export default function App() {
                         <button
                           key={pageNum}
                           type="button"
-                          onClick={() => setPage(pageNum)}
+                          onClick={() => dispatchHistory({ type: 'page', page: pageNum })}
                           aria-label={`第 ${pageNum} 页`}
                           aria-current={pageNum === paginated.currentPage ? 'page' : undefined}
                           className={`py-1 px-2.5 rounded border transition-colors ${
@@ -588,7 +556,7 @@ export default function App() {
                       type="button"
                       disabled={paginated.currentPage >= paginated.totalPages}
                       onClick={() =>
-                        setPage((p) => Math.min(paginated.totalPages, p + 1))
+                        dispatchHistory({ type: 'page', page: paginated.currentPage + 1 })
                       }
                       aria-label="下一页"
                       className="py-1 px-2.5 border border-neutral-200 bg-white rounded hover:bg-neutral-100 disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1 transition-colors whitespace-nowrap"
