@@ -3,7 +3,7 @@ import {
   MIN_PASSWORD_LENGTH, REMEMBER_SESSION_DAYS, normalizeUsername, validatePassword, validateUsername,
   type AuthMode, type AuthRequest,
 } from '../shared/clipnote';
-import { fail, json } from './response';
+import { fail, json, readJSON } from './response';
 import { readWorkspace } from './workspace';
 
 interface User {
@@ -46,7 +46,7 @@ async function startSession(request: Request, db: D1Database, userId: string, re
 export async function authenticate(request: Request, mode: AuthMode, db: D1Database, limiter: RateLimit) {
   const limit = await limiter.limit({ key: request.headers.get('CF-Connecting-IP') || 'local' });
   if (!limit.success) return fail('操作过于频繁，请一分钟后重试', 429);
-  const payload: unknown = await request.json();
+  const payload = await readJSON(request);
   if (!payload || typeof payload !== 'object') return fail('账号信息无效');
   const body = payload as Partial<Record<keyof AuthRequest, unknown>>;
   if (typeof body.username !== 'string' || typeof body.password !== 'string' || typeof body.remember !== 'boolean') {
