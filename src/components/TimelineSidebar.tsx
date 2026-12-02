@@ -1,6 +1,7 @@
 import React from 'react';
 import { Clock } from 'lucide-react';
-import { TimelineBucket, MAX_ITEMS_PER_ACCOUNT } from '../utils/clipboardLogic';
+import { MAX_ITEMS_PER_ACCOUNT } from '../../shared/clipnote';
+import type { TimelineBucket } from '../utils/clipboardLogic';
 
 interface TimelineSidebarProps {
   buckets: TimelineBucket[];

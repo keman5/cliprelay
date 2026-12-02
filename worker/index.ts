@@ -1,4 +1,7 @@
-import { normalizeUsername, validateUsername, validatePassword, MAX_CONTENT_LENGTH, MAX_ITEMS_PER_ACCOUNT, type ClipboardItem } from '../src/utils/clipboardLogic';
+import {
+  INITIAL_CATEGORIES, normalizeUsername, validateUsername, validatePassword, validWorkspace,
+  type ClipboardItem, type SessionData, type WorkspaceRevision,
+} from '../shared/clipnote';
 
 interface Env {
   DB: D1Database;
@@ -9,7 +12,6 @@ interface User {
   id: string; username: string; display_name: string; password_hash: string; salt: string;
   failed_attempts: number; locked_until: number; lock_level: number; categories: string; revision: number; created_at: string;
 }
-const defaults = ['未分类', '代码片段', '终端命令', '常用链接', '文案灵感'];
 const encoder = new TextEncoder();
 const hex = (bytes: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -27,7 +29,7 @@ async function tokenHash(request: Request) {
   const token = request.headers.get('Cookie')?.match(/(?:^|;\s*)__Host-clipnote=([a-f0-9]{64})(?:;|$)/)?.[1];
   return token ? digest(token) : '';
 }
-async function workspace(env: Env, user: User, remember: boolean) {
+async function workspace(env: Env, user: User, remember: boolean): Promise<SessionData> {
   const rows = await env.DB.prepare('SELECT data FROM items WHERE user_id = ? ORDER BY id').bind(user.id).all<{ data: string }>();
   const items = rows.results.map(row => JSON.parse(row.data) as ClipboardItem).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return { account: { username: user.display_name, categories: JSON.parse(user.categories), items, createdAt: user.created_at }, revision: user.revision, remember };
@@ -42,18 +44,6 @@ async function startSession(request: Request, env: Env, user: User, remember: bo
   ]);
   if (!results[1].meta.changes) return fail('账号登录已暂停，请稍后重试', 429);
   return json(await workspace(env, user, remember), 200, { 'Set-Cookie': cookie(token, remember) });
-}
-export function validWorkspace(body: any): body is { categories: string[]; items: ClipboardItem[]; revision: number } {
-  if (!body || !Number.isSafeInteger(body.revision) || body.revision < 0 || !Array.isArray(body.categories) || !Array.isArray(body.items)) return false;
-  const { categories, items } = body;
-  const text = (v: unknown, max: number) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
-  return categories.length > 0 && categories.length <= 100 && categories.includes('未分类') &&
-    categories.every((c: string) => text(c, 16) && !['全部', '收藏', 'ALL', 'FAVORITES'].includes(c)) &&
-    new Set(categories.map((c: string) => c.toLowerCase())).size === categories.length &&
-    items.length <= MAX_ITEMS_PER_ACCOUNT && new Set(items.map((i: ClipboardItem) => i?.id)).size === items.length &&
-    items.every((i: ClipboardItem) => i && text(i.id, 100) && text(i.content, MAX_CONTENT_LENGTH) && categories.includes(i.category) &&
-      typeof i.favorite === 'boolean' && typeof i.createdAt === 'string' && i.createdAt.length <= 40 && Number.isFinite(Date.parse(i.createdAt)) &&
-      Array.isArray(i.tags) && i.tags.length <= 100 && i.tags.every((t: string) => text(t, 24)));
 }
 async function api(request: Request, env: Env) {
   const path = new URL(request.url).pathname;
@@ -79,7 +69,7 @@ async function api(request: Request, env: Env) {
       const id = crypto.randomUUID();
       const created = new Date().toISOString();
       const result = await env.DB.prepare('INSERT INTO users (id, username, display_name, password_hash, salt, categories, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(username) DO NOTHING')
-        .bind(id, key, username.trim(), await hashPassword(password, salt), salt, JSON.stringify(defaults), created).run();
+        .bind(id, key, username.trim(), await hashPassword(password, salt), salt, JSON.stringify(INITIAL_CATEGORIES), created).run();
       if (!result.meta.changes) return fail('该账号已被注册，不可重复注册', 409);
       user = (await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first<User>())!;
     } else {
@@ -129,7 +119,7 @@ async function api(request: Request, env: Env) {
     statements.push(env.DB.prepare('UPDATE users SET categories = ?, revision = revision + 1 WHERE id = ? AND revision = ?').bind(JSON.stringify(body.categories), ...params));
     const results = await env.DB.batch(statements);
     if (!results.at(-1)!.meta.changes) return fail('云端数据已有更新，请重新加载后再操作', 409);
-    return json({ revision: body.revision + 1 });
+    return json({ revision: body.revision + 1 } satisfies WorkspaceRevision);
   }
   return fail('接口不存在', 404);
 }

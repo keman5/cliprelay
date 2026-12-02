@@ -3,8 +3,9 @@ import { Lock, User, Eye, EyeOff, X, Check, AlertCircle, LogOut } from 'lucide-r
 import {
   MIN_PASSWORD_LENGTH,
   MAX_PASSWORD_LENGTH,
-  UserAccount,
-} from '../utils/clipboardLogic';
+  MAX_ITEMS_PER_ACCOUNT,
+  type UserAccount,
+} from '../../shared/clipnote';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -103,7 +104,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <span>@{currentUser.username}</span>
                 <span className="text-neutral-300" aria-hidden="true">·</span>
                 <span className="text-xs font-normal text-neutral-600 tabular-nums">
-                  {currentUser.items.length} / 1000 条记录
+                  {currentUser.items.length} / {MAX_ITEMS_PER_ACCOUNT} 条记录
                 </span>
               </div>
             </div>

@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { validatePassword, validateUsername, normalizeUsername, MAX_ITEMS_PER_ACCOUNT, type UserAccount } from '../../shared/clipnote';
 import {
-  validatePassword,
-  validateUsername,
-  normalizeUsername,
   addClipboardItem,
   toggleFavoriteItem,
   deleteClipboardItem,
@@ -15,7 +13,6 @@ import {
   deleteCategory,
   buildTimelineBuckets,
   filterAndPaginateItems,
-  MAX_ITEMS_PER_ACCOUNT,
 } from './clipboardLogic';
 
 test('account names accept email addresses and keep existing usernames valid', () => {
@@ -39,7 +36,7 @@ test('password validation strictly enforces 12-20 characters', () => {
 });
 
 function account() {
-  return { username: 'test_user', categories: ['未分类', '代码片段'], items: [], createdAt: new Date().toISOString() } as import('./clipboardLogic').UserAccount;
+  return { username: 'test_user', categories: ['未分类', '代码片段'], items: [], createdAt: new Date().toISOString() } as UserAccount;
 }
 
 test('clipboard item enforces 5000 char limit and 1000 item account limit', () => {

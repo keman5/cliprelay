@@ -12,9 +12,6 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import {
-  ClipboardItem,
-  MAX_CONTENT_LENGTH,
-  MAX_ITEMS_PER_ACCOUNT,
   addClipboardItem,
   toggleFavoriteItem,
   deleteClipboardItem,
@@ -33,6 +30,7 @@ import { ClipboardItemRow } from './components/ClipboardItemRow';
 import { AuthModal } from './components/AuthModal';
 import { CategoryManagerModal } from './components/CategoryManagerModal';
 
+import { DEFAULT_CATEGORY, MAX_CONTENT_LENGTH, MAX_ITEMS_PER_ACCOUNT, type ClipboardItem } from '../shared/clipnote';
 import { useWorkspace } from './utils/useWorkspace';
 
 export default function App() {
@@ -42,7 +40,7 @@ export default function App() {
 
   // Composer state
   const [composerContent, setComposerContent] = useState('');
-  const [composerCategory, setComposerCategory] = useState('未分类');
+  const [composerCategory, setComposerCategory] = useState(DEFAULT_CATEGORY);
   const [composerTagsInput, setComposerTagsInput] = useState('');
   const [composerNotice, setComposerNotice] = useState<{
     type: 'error' | 'success';
@@ -202,12 +200,12 @@ export default function App() {
     if (!currentUser) return;
     void editAccount((account) => deleteCategory(account, name));
     if (categoryTab === name) setCategoryTab('ALL');
-    if (composerCategory === name) setComposerCategory('未分类');
+    if (composerCategory === name) setComposerCategory(DEFAULT_CATEGORY);
   };
 
   // Compute derived data
   const allItems = currentUser?.items ?? [];
-  const categories = currentUser?.categories ?? ['未分类'];
+  const categories = currentUser?.categories ?? [DEFAULT_CATEGORY];
   const timelineBuckets = buildTimelineBuckets(allItems);
   const favoriteCount = allItems.filter((it) => it.favorite).length;
 
@@ -313,7 +311,7 @@ export default function App() {
               欢迎使用 ClipNote 云端剪切板
             </h1>
             <p className="text-sm text-neutral-600 leading-relaxed">
-              无需邮箱验证即可注册专属账号（密码长度 12-20 个字符，已注册账号不可重复注册，密码连续输错 3 次暂停登录 4 小时，之后每次输错暂停时间翻倍）。每个账号支持保存最多 1000 条记录。
+              无需邮箱验证即可注册专属账号（密码长度 12-20 个字符，已注册账号不可重复注册，密码连续输错 3 次暂停登录 4 小时，之后每次输错暂停时间翻倍）。每个账号支持保存最多 {MAX_ITEMS_PER_ACCOUNT} 条记录。
             </p>
             <div className="flex items-center justify-center gap-3 pt-2">
               <button
@@ -393,7 +391,7 @@ export default function App() {
                     if (composerNotice) setComposerNotice(null);
                   }}
                   onKeyDown={handleComposerKeyDown}
-                  placeholder="在此处粘贴或输入文本（最长 5000 个字符），按回车键 (Enter) 立即形成历史条目..."
+                  placeholder={`在此处粘贴或输入文本（最长 ${MAX_CONTENT_LENGTH} 个字符），按回车键 (Enter) 立即形成历史条目...`}
                   className="w-full p-3 text-sm font-mono bg-neutral-50/70 border border-neutral-200 rounded-md focus:bg-white focus:outline-none focus:border-neutral-900 transition-colors resize-y"
                 />
 
@@ -805,7 +803,7 @@ export default function App() {
 
       {/* Minimalist Footer */}
       <footer className="py-4 px-6 border-t border-neutral-200 bg-white text-xs text-neutral-400 flex flex-wrap items-center justify-between gap-2">
-        <span>ClipNote 云端剪切板 · 单账号最高保存 1000 条记录 · 单条上限 5000 字符</span>
+        <span>ClipNote 云端剪切板 · 单账号最高保存 {MAX_ITEMS_PER_ACCOUNT} 条记录 · 单条上限 {MAX_CONTENT_LENGTH} 字符</span>
         <span>免邮箱注册 · 12-20 位密码保护 · 输错 3 次暂停 4 小时，之后每次输错翻倍</span>
       </footer>
 

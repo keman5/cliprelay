@@ -8,7 +8,7 @@
     "build": "bash build.sh",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && node scripts/check-web-boundaries.mjs",
     "test": "tsx --test src/utils/*.test.ts worker/*.test.ts",
     "deploy": "bash deploy.sh"
   },

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { X, Plus, Trash2, Edit2, Check, FolderKanban } from 'lucide-react';
-import { ClipboardItem } from '../utils/clipboardLogic';
+import { DEFAULT_CATEGORY, MAX_CATEGORY_LENGTH, type ClipboardItem } from '../../shared/clipnote';
 
 interface CategoryManagerModalProps {
   isOpen: boolean;
@@ -100,8 +100,8 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
               setNewCategoryName(e.target.value);
               if (errorMsg) setErrorMsg(null);
             }}
-            placeholder="输入新分类名称（最多 16 字）..."
-            maxLength={16}
+            placeholder={`输入新分类名称（最多 ${MAX_CATEGORY_LENGTH} 字）...`}
+            maxLength={MAX_CATEGORY_LENGTH}
             className="flex-1 px-3 py-2 text-sm bg-white border border-neutral-300 rounded-md focus:outline-none focus:border-neutral-900 transition-colors"
           />
           <button
@@ -123,7 +123,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
         <div className="mt-4 divide-y divide-neutral-200 border-t border-b border-neutral-200 max-h-72 overflow-y-auto">
           {categories.map((cat) => {
             const count = getCategoryCount(cat);
-            const isDefault = cat === '未分类';
+            const isDefault = cat === DEFAULT_CATEGORY;
             const isEditing = editingCat === cat;
 
             return (

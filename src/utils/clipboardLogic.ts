@@ -1,29 +1,7 @@
-export const MIN_PASSWORD_LENGTH = 12;
-export const MAX_PASSWORD_LENGTH = 20;
-export const MAX_FAILED_ATTEMPTS = 3;
-export const MAX_CONTENT_LENGTH = 5000;
-export const MAX_ITEMS_PER_ACCOUNT = 1000;
-
-export interface ClipboardItem {
-  id: string;
-  content: string;
-  category: string;
-  tags: string[];
-  favorite: boolean;
-  createdAt: string; // ISO string
-}
-
-export interface UserAccount {
-  username: string;
-  categories: string[];
-  items: ClipboardItem[];
-  createdAt: string;
-}
-
-export interface ValidationResult {
-  valid: boolean;
-  error?: string;
-}
+import {
+  DEFAULT_CATEGORY, MAX_CATEGORY_LENGTH, MAX_CONTENT_LENGTH, MAX_ITEMS_PER_ACCOUNT, MAX_TAG_LENGTH,
+  isReservedCategory, type ClipboardItem, type UserAccount, type ValidationResult,
+} from '../../shared/clipnote';
 
 export interface AddItemInput {
   content: string;
@@ -66,43 +44,6 @@ export interface PaginatedResult {
   currentPage: number;
 }
 
-export function normalizeUsername(username: string): string {
-  return username.trim().toLowerCase();
-}
-
-export function validateUsername(username: string): ValidationResult {
-  const trimmed = username.trim();
-  if (!trimmed) {
-    return { valid: false, error: '请输入用户名或邮箱' };
-  }
-  if (trimmed.includes('@')) {
-    if (trimmed.length > 254 || !/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(trimmed)) {
-      return { valid: false, error: '请输入有效邮箱地址（最多 254 个字符）' };
-    }
-    return { valid: true };
-  }
-  if (trimmed.length < 3 || trimmed.length > 24) {
-    return { valid: false, error: '账号名称长度需为 3-24 个字符' };
-  }
-  if (!/^[a-zA-Z0-9_\-\u4e00-\u9fa5]+$/.test(trimmed)) {
-    return { valid: false, error: '账号仅支持字母、数字、中文、下划线与连字符' };
-  }
-  return { valid: true };
-}
-
-export function validatePassword(password: string): ValidationResult {
-  if (!password) {
-    return { valid: false, error: '请输入密码（12-20 个字符）' };
-  }
-  if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
-    return {
-      valid: false,
-      error: `密码长度必须为 ${MIN_PASSWORD_LENGTH}-${MAX_PASSWORD_LENGTH} 个字符（当前 ${password.length} 个字符）`,
-    };
-  }
-  return { valid: true };
-}
-
 export function normalizeTags(tags: string[]): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
@@ -110,7 +51,7 @@ export function normalizeTags(tags: string[]): string[] {
     const cleaned = raw.trim().replace(/^#+/, '').trim();
     if (cleaned && !seen.has(cleaned.toLowerCase())) {
       seen.add(cleaned.toLowerCase());
-      result.push(cleaned.slice(0, 24));
+      result.push(cleaned.slice(0, MAX_TAG_LENGTH));
     }
   }
   return result;
@@ -138,7 +79,7 @@ export function addClipboardItem(
   }
 
   const now = input.now ?? new Date();
-  const category = (input.category || '未分类').trim() || '未分类';
+  const category = (input.category || DEFAULT_CATEGORY).trim() || DEFAULT_CATEGORY;
   if (!account.categories.includes(category)) {
     account.categories.push(category);
   }
@@ -200,7 +141,7 @@ export function removeTagFromItem(account: UserAccount, itemId: string, tagToRem
 export function updateItemCategory(account: UserAccount, itemId: string, newCategory: string): boolean {
   const item = account.items.find((it) => it.id === itemId);
   if (!item) return false;
-  const cat = newCategory.trim() || '未分类';
+  const cat = newCategory.trim() || DEFAULT_CATEGORY;
   if (!account.categories.includes(cat)) {
     account.categories.push(cat);
   }
@@ -213,10 +154,10 @@ export function addCategory(account: UserAccount, categoryName: string): Validat
   if (!trimmed) {
     return { valid: false, error: '分类名称不能为空' };
   }
-  if (trimmed.length > 16) {
-    return { valid: false, error: '分类名称最多 16 个字符' };
+  if (trimmed.length > MAX_CATEGORY_LENGTH) {
+    return { valid: false, error: `分类名称最多 ${MAX_CATEGORY_LENGTH} 个字符` };
   }
-  if (['全部', '收藏', 'ALL', 'FAVORITES'].includes(trimmed)) {
+  if (isReservedCategory(trimmed)) {
     return { valid: false, error: '该分类名称为系统保留名称' };
   }
   if (account.categories.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
@@ -227,15 +168,15 @@ export function addCategory(account: UserAccount, categoryName: string): Validat
 }
 
 export function renameCategory(account: UserAccount, oldName: string, newName: string): ValidationResult {
-  if (oldName === '未分类') {
+  if (oldName === DEFAULT_CATEGORY) {
     return { valid: false, error: '默认“未分类”不可重命名' };
   }
   const trimmed = newName.trim();
   if (!trimmed) {
     return { valid: false, error: '新分类名称不能为空' };
   }
-  if (trimmed.length > 16) {
-    return { valid: false, error: '分类名称最多 16 个字符' };
+  if (trimmed.length > MAX_CATEGORY_LENGTH) {
+    return { valid: false, error: `分类名称最多 ${MAX_CATEGORY_LENGTH} 个字符` };
   }
   if (account.categories.some((c) => c !== oldName && c.toLowerCase() === trimmed.toLowerCase())) {
     return { valid: false, error: '同名分类已存在' };
@@ -250,16 +191,16 @@ export function renameCategory(account: UserAccount, oldName: string, newName: s
 }
 
 export function deleteCategory(account: UserAccount, categoryName: string): boolean {
-  if (categoryName === '未分类') return false;
+  if (categoryName === DEFAULT_CATEGORY) return false;
   const exists = account.categories.includes(categoryName);
   if (!exists) return false;
   account.categories = account.categories.filter((c) => c !== categoryName);
-  if (!account.categories.includes('未分类')) {
-    account.categories.unshift('未分类');
+  if (!account.categories.includes(DEFAULT_CATEGORY)) {
+    account.categories.unshift(DEFAULT_CATEGORY);
   }
   account.items.forEach((it) => {
     if (it.category === categoryName) {
-      it.category = '未分类';
+      it.category = DEFAULT_CATEGORY;
     }
   });
   return true;

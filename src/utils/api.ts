@@ -1,7 +1,3 @@
-import type { UserAccount } from './clipboardLogic';
-
-export interface SessionData { account: UserAccount; revision: number; remember: boolean }
-
 export async function api<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch('/api' + path, {
     ...options, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },

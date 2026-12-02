@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { hashPassword, validWorkspace } from './index';
+import { validWorkspace } from '../shared/clipnote';
+import worker, { hashPassword } from './index';
 
 test('password hashing is salted, deterministic and never plaintext', async () => {
   const hash = await hashPassword('ValidPassword123', 'one');

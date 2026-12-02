@@ -19,7 +19,7 @@ flowchart LR
 | 范围 | 权威实现和状态所有权 | 运行或验证入口 |
 | --- | --- | --- |
 | 网页 UI 与会话 | `src/App.tsx` 和组件持有表单、筛选及交互状态。 `src/utils/useWorkspace.ts` 持有当前会话、写入串行化和服务端版本。 | `scripts/verify-browser.mjs` |
-| 网页领域与 API | `src/utils/clipboardLogic.ts` 定义条目编辑、分类、标签、时间线及限制。 `worker/index.ts` 执行网络入参、权限、状态码及并发控制。 `src/utils/api.ts` 处理浏览器请求。 | `npm run lint`、`npm test`、`scripts/verify-api.mjs` |
+| 网页领域与 API | `shared/clipnote.ts` 定义会话和工作区 JSON、账号与内容限制及请求校验。 `src/utils/clipboardLogic.ts` 定义浏览器条目编辑和时间线。 `worker/index.ts` 执行权限、状态码及并发控制。 `src/utils/api.ts` 处理浏览器请求。 | `npm run lint`、`npm test`、`scripts/verify-api.mjs` |
 | 网页持久化与配置 | D1 迁移负责表结构。Worker 用账号和版本保护批量写入。 `wrangler.jsonc` 定义运行绑定。 | 根目录 `build.sh`、`deploy.sh` |
 | 原生 UI 与主应用状态 | `App.swift` 中的主线程 `Model` 持有运行中的同步实例、页面投影和通知。Mac 工作区、菜单栏和 iOS 历史分别拥有各自的交互状态。 | `scripts/build.sh --mac-view-qa` 和 iOS UI tests |
 | 原生历史与缓存 | `Shared/Library.swift` 管理 SQLite 事务、迁移、排序、暂存和读缓存。App、键盘、分享扩展可各自打开同一 iOS App Group 库。 `Archive.swift` 负责备份格式。 | `App/QA.swift` 和 `App/MacViewCheck.swift` |
@@ -28,6 +28,8 @@ flowchart LR
 | 原生权限与偏好 | 系统粘贴板、局域网、相机和键盘授权由系统控制。 `ClipRelayPreferences` 提供共享的 UserDefaults 存储和部分业务规则。 | `--keyboard-setup-qa`、`--history-ui-qa` |
 | 密文中继 | `cliprelay/cloud/relay.js` 处理 HTTP 和投递、读取授权。R2 拥有过期密文。 `cliprelay/cloud/wrangler.jsonc` 定义绑定。 | `cliprelay/cloud/deploy.sh`、`scripts/verify-cloud.mjs` |
 | 发布与工具 | `cliprelay/project.yml` 定义原生 target、签名和 Bundle ID。根目录 `scripts/build.sh` 是原生构建入口。项目内 `cliprelay/build.sh` 实现本地构建。 | 浏览器与 Apple 测试在后台执行 |
+
+`npm run lint` 和 ClipNote CI 使用 TypeScript 实际解析的依赖图，阻止网页和 Worker 互相引用，以及公共契约反向依赖它们。
 
 依赖应从产品入口指向使用的领域能力和运行适配器。共享规则可被多个入口调用，原生扩展可依赖 `Shared`，运行框架和入口状态由各自适配器持有。网页与原生端分别演进数据格式。原生协议、既有备份、SQLite 迁移、网页 API、Cookie 和 D1 均有现有使用方。
 

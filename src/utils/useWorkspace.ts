@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type SessionData } from './api';
-import type { UserAccount } from './clipboardLogic';
+import type { SessionData, UserAccount, WorkspaceRevision, WorkspaceUpdate } from '../../shared/clipnote';
+import { api } from './api';
 
 export function useWorkspace() {
   const [session, setSession] = useState<SessionData | null>(null);
@@ -65,8 +65,9 @@ export function useWorkspace() {
     busy.current = true;
     setSaving(true);
     try {
-      const { revision } = await api<{ revision: number }>('/workspace', {
-        method: 'PUT', body: JSON.stringify({ ...account, revision: session.revision }),
+      const update = { ...account, revision: session.revision } satisfies WorkspaceUpdate;
+      const { revision } = await api<WorkspaceRevision>('/workspace', {
+        method: 'PUT', body: JSON.stringify(update),
       });
       setSession({ ...session, account, revision });
       setNetworkError(null);

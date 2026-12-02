@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Copy, Check, Star, Trash2, Plus, X } from 'lucide-react';
-import { ClipboardItem, getItemTimelineBucket } from '../utils/clipboardLogic';
+import type { ClipboardItem } from '../../shared/clipnote';
+import { getItemTimelineBucket } from '../utils/clipboardLogic';
 
 interface ClipboardItemRowProps {
   item: ClipboardItem;
