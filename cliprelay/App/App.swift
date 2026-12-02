@@ -623,61 +623,22 @@ import Network
         do {
             if clip == nil { try? await transfer.refreshDirectory() }
             peers = try transfer.library.peers()
-            var routes:[String]=[], failures:[String]=[], unavailable:[String]=[]
-            var received = 0
             let recipients = peers.filter { destination == nil || destination?.id == $0.id }
             #if os(iOS)
-            if clip == nil {
-                // Check every peer before sending the backlog. An offline peer shouldn't delay the others.
-                await withTaskGroup(of: (String, Int?).self) { group in
-                    for peer in recipients {
-                        group.addTask { (peer.name, try? await transfer.pullLAN(from: peer)) }
-                    }
-                    for await (name, count) in group {
-                        if let count { received += count }
-                        else if cloud == nil { unavailable.append(name) }
-                    }
-                }
-            }
+            let pullPolicy = Exchange.LANPullPolicy.beforeDelivery
+            #else
+            let pullPolicy = quietly ? Exchange.LANPullPolicy.none : .afterDelivery
             #endif
-            for peer in recipients {
-                try Task.checkCancellation()
-                #if os(macOS)
-                guard macPauseUntil == nil else { return }
-                #endif
-                if let clip {
-                    do { routes += try await transfer.flush(to: peer, cloud: cloud, only: clip.id.uuidString) }
-                    catch { failures.append(peer.name) }
-                    continue
+            guard let result = try await transfer.synchronize(
+                recipients, sending: clip?.id, cloud: cloud, lanPull: pullPolicy, shouldContinue: {
+                    #if os(macOS)
+                    self.macPauseUntil == nil
+                    #else
+                    true
+                    #endif
                 }
-                do {
-                    for id in try transfer.library.sharedSends(peer) {
-                        _ = try transfer.library.prepareSharedSend(id, from: transfer.me, to: peer)
-                    }
-                } catch {failures.append(peer.name)}
-                do {routes += try await transfer.flush(to:peer,cloud:cloud)}
-                catch {if !failures.contains(peer.name) {failures.append(peer.name)}}
-                do {routes += try await transfer.flushForwarded(to:peer,cloud:cloud)}
-                catch {if !failures.contains(peer.name) {failures.append(peer.name)}}
-                #if os(macOS)
-                if !quietly {
-                    do { received += try await transfer.pullLAN(from: peer) }
-                    catch { if cloud == nil { unavailable.append(peer.name) } }
-                }
-                #endif
-            }
-            if clip == nil {
-                var pullError: Error?
-                if let cloud {
-                    do { received += try await transfer.pull(cloud) }
-                    catch { pullError = error }
-                }
-                for peer in recipients {
-                    try Task.checkCancellation()
-                    try? await transfer.flushTerminalReceipts(to: peer, cloud: cloud)
-                }
-                if let pullError { throw pullError }
-            }
+            ) else { return }
+            let (routes, received, failures, unavailable) = (result.routes, result.received, result.failures, result.unavailable)
             #if os(iOS)
             if quietly { return }
             if received > 0, failures.isEmpty, phoneToast?.clipID != nil { return }

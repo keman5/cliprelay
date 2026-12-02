@@ -580,6 +580,28 @@ enum QA {
               try disabled.library.lanAddress(pairedHub) == "127.0.0.1:48233",
               try hub.library.peers().contains(disabled.me.peer) else { throw RelayFailure.invalid }
         print("QA verified receipt")
+        let intended = Clip.text("Manual synchronization item")
+        let waiting = Clip.text("Unrelated automatic backlog")
+        try disabled.library.save(waiting, source: "QA", sendToPeers: true)
+        try disabled.queue(intended, to: [pairedHub])
+        let paused = try await disabled.synchronize(
+            [pairedHub], sending: intended.id, cloud: nil, lanPull: .none, shouldContinue: { false }
+        )
+        guard paused == nil, (try? hub.library.clip(intended.id.uuidString)) == nil else { throw RelayFailure.invalid }
+        let sent = try await disabled.synchronize(
+            [pairedHub], sending: intended.id, cloud: nil, lanPull: .none, shouldContinue: { true }
+        )
+        guard sent?.routes == ["LAN"], sent?.failures.isEmpty == true,
+              try hub.library.clip(intended.id.uuidString).text == intended.text,
+              (try? hub.library.clip(waiting.id.uuidString)) == nil else { throw RelayFailure.invalid }
+        let backlog = try await disabled.synchronize(
+            [pairedHub], sending: nil, cloud: nil, lanPull: .none, shouldContinue: { true }
+        )
+        guard backlog?.routes == ["LAN"], backlog?.failures.isEmpty == true,
+              try hub.library.clip(waiting.id.uuidString).text == waiting.text else { throw RelayFailure.invalid }
+        try hub.library.deleteClips([intended.id.uuidString, waiting.id.uuidString])
+        print("PASS synchronization preserves pause, targeted delivery, and separate backlog delivery")
+
         let pullClient = try device("Pull client")
         try pullClient.library.pair(hub.me.peer, address: "127.0.0.1:48233")
         guard (try? await pullClient.pullLAN(from: hub.me.peer)) == nil else { throw RelayFailure.invalid }
