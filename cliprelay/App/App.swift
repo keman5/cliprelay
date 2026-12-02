@@ -5,7 +5,6 @@ import CoreImage.CIFilterBuiltins
 import ImageIO
 #if os(macOS)
 import AppKit
-import Carbon
 import Combine
 #else
 import UIKit
@@ -52,8 +51,7 @@ import Network
     private let clipboardSettings: UserDefaults
     let macCopyConfirmation = PassthroughSubject<String, Never>()
     private var macFeedbackTask: Task<Void, Never>?
-    private var captureTimer: Timer?
-    private var changeCount = 0
+    private let macClipboard = MacClipboard()
     #endif
     init(clipboardSettings: UserDefaults = .standard) {
         #if os(macOS)
@@ -106,7 +104,7 @@ import Network
             let name=UIDevice.current.name
             #endif
             #if os(macOS)
-            changeCount = NSPasteboard.general.changeCount
+            macClipboard.track(.general)
             let x = Exchange(try Library(Library.directory()), try Identity.load(name: name), transferAllowed: {
                 ClipRelayPreferences.activePauseDeadline(ClipRelayPreferences.pauseDeadline(in: clipboardSettings)) == nil
             })
@@ -160,15 +158,10 @@ import Network
             }
             #endif
             #if os(macOS)
-            let timer = Timer(timeInterval: 0.7, repeats: true) { [weak self] timer in
-                MainActor.assumeIsolated {
-                    guard let self else { timer.invalidate(); return }
-                    self.pollClipboard()
-                    self.syncIfDue()
-                }
+            macClipboard.startPolling { [weak self] in
+                self?.pollClipboard()
+                self?.syncIfDue()
             }
-            RunLoop.main.add(timer, forMode: .common)
-            captureTimer = timer
             startMacListener()
             #endif
         } catch {
@@ -403,35 +396,27 @@ import Network
     }
 
     func setMacPaused(_ paused: Bool, in clipboard: NSPasteboard = .general, at now: Date = .now) {
-        changeCount = clipboard.changeCount
+        macClipboard.track(clipboard)
         macPauseUntil = ClipRelayPreferences.setClipboardPaused(paused, in: clipboardSettings, at: now)
     }
 
     func newClipboardVersion(in clipboard: NSPasteboard, at now: Date = .now) -> Int? {
-        let version = clipboard.changeCount
-        if let until = macPauseUntil {
-            if ClipRelayPreferences.activePauseDeadline(until, at: now) == nil { setMacPaused(false, in: clipboard, at: now) }
-            else { changeCount = version }
-            return nil
+        switch macClipboard.observe(clipboard, pausedUntil: macPauseUntil, now: now) {
+        case .pauseExpired: setMacPaused(false, in: clipboard, at: now)
+        case .newVersion(let version): return version
+        case .unchanged: break
         }
-        guard changeCount != version else { return nil }
-        changeCount = version
-        return version
+        return nil
     }
 
     private func pollClipboard() {
         let clipboard = NSPasteboard.general
-        guard let version = newClipboardVersion(in: clipboard) else { return }
         let settings = clipboardSettings
-        guard ClipRelayPreferences.macCapture.isEnabled(in: settings),
-              version != lastWrittenClipboard, !IsSecureEventInputEnabled() else { return }
-        let source = NSWorkspace.shared.frontmostApplication
-        if let bundle = source?.bundleIdentifier {
-            guard !ClipboardExclusions.excludes(bundle, settings: settings) else { return }
-        }
+        guard let version = newClipboardVersion(in: clipboard),
+              let source = macClipboard.captureSource(for: version, settings: settings) else { return }
         let sendToPeers = ClipRelayPreferences.macAutoSend.isEnabled(in: settings)
         do {
-            try recordClipboardCopies(in: clipboard, source: source?.localizedName ?? "Local", sendToPeers: sendToPeers)
+            try recordClipboardCopies(in: clipboard, source: source, sendToPeers: sendToPeers)
         } catch RelayFailure.invalid {
         } catch RelayFailure.unauthorized {
         } catch { showMacFeedback(error.localizedDescription, at: "workspace.history") }
@@ -440,9 +425,7 @@ import Network
     func recordClipboardCopies(in clipboard: NSPasteboard, source: String, sendToPeers: Bool = false) throws {
         guard macPauseUntil == nil else { return }
         guard let library else { throw RelayFailure.storage }
-        let version = clipboard.changeCount
-        let clips = try clipboardClips(in: clipboard)
-        guard clipboard.changeCount == version else { return }
+        guard let clips = try macClipboard.read(clipboard) else { return }
         let saved = clips.save { clip in
             try library.saveCopies([clip], source: source, sendToPeers: sendToPeers, privateToDevice: !sendToPeers)
         }
@@ -631,16 +614,7 @@ struct ClipRelayApp:App {
 }
 @MainActor func systemCopy(_ clip:Clip)throws {
     #if os(macOS)
-    let p=NSPasteboard.general
-    if clip.kind=="File" {
-        let url = try materialize(clip)
-        p.clearContents();guard p.writeObjects([url as NSURL]) else {throw RelayFailure.storage}
-    } else {
-        let item=NSPasteboardItem(); item.setData(clip.bytes,forType:.init(clip.type))
-        if let text=clip.text{item.setString(text,forType:.string)}
-        p.clearContents();guard p.writeObjects([item]) else {throw RelayFailure.storage}
-    }
-    lastWrittenClipboard = p.changeCount
+    try MacClipboard.write(clip)
     #else
     var items:[String:Any]=[clip.type:clip.bytes];if let plain=clip.text{items[UTType.utf8PlainText.identifier]=plain}
     if clip.kind == "File" { items[UTType.fileURL.identifier] = try materialize(clip) as NSURL }
@@ -648,9 +622,6 @@ struct ClipRelayApp:App {
     ClipRelayPreferences.recordClipboardWrite(version: UIPasteboard.general.changeCount)
     #endif
 }
-#if os(macOS)
-@MainActor private var lastWrittenClipboard: Int?
-#endif
 struct SettingsInputFocus: ViewModifier {
     #if os(iOS)
     @FocusState private var focused: Bool
