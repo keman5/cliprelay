@@ -422,6 +422,32 @@ enum QA {
         try fixture.verifyUpdated(in: client.library, pinnedID: pinnedID, localID: localID)
         try fixture.verifyHub(hub.library)
         print("PASS hub history full refresh, private clips, attachments, transmitted source, and repeat refresh")
+
+        let secondHub = try Identity(secret: Curve25519.KeyAgreement.PrivateKey().rawRepresentation, name: "Other hub").peer
+        try client.library.devices.pair(secondHub)
+        guard let retained = try hub.library.hubHistory().first else { throw RelayFailure.invalid }
+        try client.library.applyHubHistory([retained], from: secondHub)
+        let thirdConnection = try Library(client.library.root)
+        let fixtureDatabase = try SQLiteConnection(client.library.root.appendingPathComponent(Library.databaseFilename), readOnly: false)
+        try fixtureDatabase.run("""
+            CREATE TRIGGER reject_unpair BEFORE DELETE ON peers
+            BEGIN SELECT RAISE(ABORT, 'test rejection'); END
+            """)
+        do {
+            try client.library.unpair(hub.me.peer)
+            throw RelayFailure.invalid
+        } catch RelayFailure.storage {
+            try fixture.verifyUpdated(in: thirdConnection, pinnedID: pinnedID, localID: localID)
+            guard try thirdConnection.devices.directPeers().contains(hub.me.peer) else { throw RelayFailure.invalid }
+        }
+        try fixtureDatabase.run("DROP TRIGGER reject_unpair")
+        try client.library.unpair(hub.me.peer)
+        guard try thirdConnection.existingHistoryIDs() == [retained.id.uuidString, localID],
+              try thirdConnection.devices.directPeers() == [secondHub] else { throw RelayFailure.invalid }
+        try client.library.unpair(secondHub)
+        guard try thirdConnection.existingHistoryIDs() == [localID],
+              try thirdConnection.devices.directPeers().isEmpty else { throw RelayFailure.invalid }
+        print("PASS hub cache rolls back a failed unpair and retains a clip until the last hub is removed")
     }
     #endif
 
