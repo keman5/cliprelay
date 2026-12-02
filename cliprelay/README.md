@@ -50,6 +50,8 @@ cliprelay/build.sh --history-ui-qa
 
 构建脚本默认更新构建号、验证签名并替换本机 `/Applications/ClipRelay.app`。需要同时安装到专用模拟器 `ClipRelay-QA` 时，运行 `scripts/build.sh --simulator`。可用 `CLIPRELAY_SIM` 指定已有的模拟器。传输测试使用临时密钥、专用数据库和合成内容。自动测试会输出本次直连使用 Bonjour 还是模拟器回环。
 
+同一用户在这台 Mac 上发起的原生构建、测试和归档会依次运行，避免同时改写生成的 Xcode 工程、模拟器安装或本机应用。
+
 复验包括双向文本、断开直连后的真实 R2 双向 10 MB 收发、凭据隔离、重复提交、错误口令、损坏数据、跨平台恢复、分页刷新和三个独立身份的一跳接力。Mac 视图用隐藏宿主检查，iOS 系统键盘需在模拟器内另外验收。
 
 重新部署测试中继使用 `cliprelay/cloud/deploy.sh`，它复用本机凭据。完整设计和后续范围见 [项目设计](../docs/clipnote-device-clipboard-design.md)。
