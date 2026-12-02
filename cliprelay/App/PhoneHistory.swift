@@ -192,7 +192,7 @@ struct PhoneHistory: View {
     }
 
     private func record(_ row: Summary) -> some View {
-        let masked = MacHistoryPrivacy.isMasked(row.name, sensitive: sensitive, codes: codes, forDetail: false)
+        let masked = HistoryPrivacy.masksSummary(row.name, sensitive: sensitive, codes: codes)
         let title = masked ? "••••••" : row.name.split(whereSeparator: \.isNewline).joined(separator: " ")
         let label = HStack(spacing: 7) {
             if selecting { Image(systemName: checked.contains(row.id) ? "checkmark.circle.fill" : "circle").accessibilityHidden(true) }
@@ -352,7 +352,7 @@ private struct PhoneDetail: View {
                 if let row, let clip {
                     Section("Preview") {
                         if let text = clip.text {
-                            if MacHistoryPrivacy.isMasked(text, sensitive: false, codes: codes, forDetail: true) {
+                            if HistoryPrivacy.masksDetail(text, codes: codes) {
                                 Text("••••••").accessibilityLabel("Masked")
                             } else if row.macKind == .link, let url = URL(string: text),
                                       ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {
@@ -432,16 +432,6 @@ private struct PhoneDetail: View {
             model.reload()
         }
         .sheet(isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } })) { if let file { PhoneShare(url: file, removeAfterSharing: true) } }
-    }
-}
-
-extension DeliveryState {
-    var phoneTitle: LocalizedStringKey {
-        switch self {
-        case .pending: "等待设备接收"
-        case .relayed: "已交给中继，等待设备接收"
-        case .received: "对方设备已接收"
-        }
     }
 }
 #endif

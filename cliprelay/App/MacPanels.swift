@@ -253,17 +253,9 @@ struct MacPairingTest: View {
             .disabled(model.busy || model.macPauseUntil != nil)
             .macFeedbackTarget(target)
             if let testID, let state = model.deliveryStates(for: testID)[peer.id] {
-                Text(status(state))
+                Text(state.testDeliveryTitle)
                     .font(.caption).foregroundStyle(.secondary)
             }
-        }
-    }
-
-    private func status(_ state: DeliveryState) -> LocalizedStringKey {
-        switch state {
-        case .pending: "等待设备接收"
-        case .received: "对方设备已接收"
-        case .relayed: "已交给中继，等待设备接收"
         }
     }
 

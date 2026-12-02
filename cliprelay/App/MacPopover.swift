@@ -311,7 +311,7 @@ struct MenuContent: View {
     private func previewRow(in rows: [Summary], id: String?) -> Summary? {
         rows.first {
             $0.id == id && MacMenuPreviewText.supports($0) &&
-            !MacHistoryPrivacy.isMasked($0.name, sensitive: maskSensitive, codes: maskCodes, forDetail: false)
+            !HistoryPrivacy.masksSummary($0.name, sensitive: maskSensitive, codes: maskCodes)
         }
     }
 
@@ -410,7 +410,7 @@ struct MenuContent: View {
     }
 
     private func label(for row: Summary, previewing: Bool) -> some View {
-        let masked = MacHistoryPrivacy.isMasked(row.name, sensitive: maskSensitive, codes: maskCodes, forDetail: false)
+        let masked = HistoryPrivacy.masksSummary(row.name, sensitive: maskSensitive, codes: maskCodes)
         return HStack(spacing: 9) {
             MacClipTile(row: row, imageLibrary: masked ? nil : model.library, compact: true)
             Text(masked ? "••••••••" : row.name)

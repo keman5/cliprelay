@@ -65,7 +65,7 @@ struct PhonePeerInfo: View {
             } label: { Label("发送测试文字", systemImage: "paperplane") }
             .disabled(model.busy || ClipRelayPreferences.paused)
             if let testID, let state = model.deliveryStates(for: testID)[peer.id] {
-                Text(state.phoneTitle).font(.footnote)
+                Text(state.testDeliveryTitle).font(.footnote)
             }
         }
     }

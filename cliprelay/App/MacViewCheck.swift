@@ -1553,9 +1553,12 @@ enum MacViewCheck {
               try library.devices.pairingDate(peer) == paired else { throw RelayFailure.invalid }
         try library.unpair(peer)
         guard try library.devices.pairingDate(peer) == nil,
-              MacHistoryPrivacy.isMasked("验证码：432198", sensitive: false, codes: true, forDetail: true),
-              !MacHistoryPrivacy.isMasked("密码：example", sensitive: true, codes: false, forDetail: true),
-              !MacHistoryPrivacy.isMasked("ordinary clipboard text", sensitive: true, codes: true, forDetail: false)
+              HistoryPrivacy.masksDetail("验证码：432198", codes: true),
+              HistoryPrivacy.masksSummary("密码：example", sensitive: true, codes: false),
+              HistoryPrivacy.masksSummary("验证码：432198", sensitive: true, codes: false),
+              !HistoryPrivacy.masksDetail("验证码：432198", codes: false),
+              !HistoryPrivacy.masksDetail("密码：example", codes: true),
+              !HistoryPrivacy.masksSummary("ordinary clipboard text", sensitive: true, codes: true)
         else { throw RelayFailure.invalid }
         print("PASS Mac pairing dates, history retention, wipe and masking")
     }

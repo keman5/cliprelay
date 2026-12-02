@@ -335,7 +335,7 @@ struct MacHistory: View {
     }
 
     private func rowLabel(_ row: Summary, selected: Bool) -> some View {
-        let masked = MacHistoryPrivacy.isMasked(row.name, sensitive: maskSensitive, codes: maskCodes, forDetail: false)
+        let masked = HistoryPrivacy.masksSummary(row.name, sensitive: maskSensitive, codes: maskCodes)
         return HStack(spacing: 10) {
             if batch {
                 Image(systemName: checked.contains(row.id) ? "checkmark.square.fill" : "square")
@@ -713,12 +713,11 @@ struct MacClipDetail: View {
     @State private var clip: Clip?
     @State private var thumbnail: CGImage?
     @State private var confirming = false
-    @AppStorage(ClipRelayPreferences.macMaskSensitive) private var maskSensitive: Bool
     @AppStorage(ClipRelayPreferences.macMaskCodes) private var maskCodes: Bool
     @Environment(\.colorScheme) private var scheme
     private var palette: MacPalette { MacPalette(scheme) }
     private var masked: Bool {
-        MacHistoryPrivacy.isMasked(clip?.text ?? clip?.name ?? row.name, sensitive: maskSensitive, codes: maskCodes, forDetail: true)
+        HistoryPrivacy.masksDetail(clip?.text ?? clip?.name ?? row.name, codes: maskCodes)
     }
 
     var body: some View {

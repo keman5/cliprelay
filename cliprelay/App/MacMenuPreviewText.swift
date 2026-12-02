@@ -33,7 +33,7 @@ enum MacMenuPreviewText {
         }
 
         func mayShow(_ text: String) -> Bool {
-            !text.isEmpty && !MacHistoryPrivacy.isMasked(text, sensitive: maskSensitive, codes: maskCodes, forDetail: false)
+            !text.isEmpty && !HistoryPrivacy.masksSummary(text, sensitive: maskSensitive, codes: maskCodes)
         }
         if let plain = clip.text, !mayShow(plain) { return nil }
         if clip.bytes.count <= documentLimit {

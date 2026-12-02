@@ -125,7 +125,7 @@ extension Library {
         let data = try archiveIDs().map { record in
             let clip = try clip(record.id)
             let value = clip.text ?? clip.name
-            let protected = MacHistoryPrivacy.isMasked(value, sensitive: sensitive, codes: codes, forDetail: false)
+            let protected = HistoryPrivacy.masksSummary(value, sensitive: sensitive, codes: codes)
             return "[\(record.captured.ISO8601Format())] \(record.source) · \(protected ? "******" : value)"
         }.joined(separator: "\n")
         try Data(data.utf8).write(to: url, options: .atomic)
@@ -144,5 +144,15 @@ enum ReleaseCheck {
         return latest.compare(version, options: .numeric) == .orderedDescending
             ? String(localized: "发现新版本 \(latest)。请在项目主页查看。")
             : String(localized: "已是最新版本")
+    }
+}
+
+extension DeliveryState {
+    var testDeliveryTitle: LocalizedStringKey {
+        switch self {
+        case .pending: "等待设备接收"
+        case .relayed: "已交给中继，等待设备接收"
+        case .received: "对方设备已接收"
+        }
     }
 }

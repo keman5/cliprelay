@@ -187,14 +187,3 @@ enum ClipRelayPreferences {
         return bundle.localizedString(forKey: key, value: key, table: nil)
     }
 }
-
-enum MacHistoryPrivacy {
-    static func isMasked(_ text: String, sensitive: Bool, codes: Bool, forDetail: Bool) -> Bool {
-        let code = text.range(of: #"^\s*[0-9]{4,8}\s*$|(?:验证码|verification code|one.time code|\bOTP\b)[^0-9]{0,16}[0-9]{4,8}\b"#,
-                              options: [.regularExpression, .caseInsensitive]) != nil
-        if code { return codes || (sensitive && !forDetail) }
-        return sensitive && !forDetail && text.range(
-            of: #"(?:密码|口令|password|passcode|api[_ -]?key|access[_ -]?token)\s*[:：=]\s*\S+"#,
-            options: [.regularExpression, .caseInsensitive]) != nil
-    }
-}

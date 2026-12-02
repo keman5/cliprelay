@@ -490,11 +490,15 @@ final class Keyboard: UIInputViewController {
             lines.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 13),
             lines.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -13),
             lines.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -26)])
+        let maskSensitive = ClipRelayPreferences.phoneMaskSensitive.isEnabled()
+        let maskCodes = ClipRelayPreferences.phoneMaskCodes.isEnabled()
         for record in records {
-            let text = expanded == record.id ? (try? library?.clip(record.id).text) : nil
+            let showingDetail = expanded == record.id
+            let text = showingDetail ? (try? library?.clip(record.id).text) : nil
             let title = text ?? record.name
-            let masked = MacHistoryPrivacy.isMasked(title, sensitive: ClipRelayPreferences.phoneMaskSensitive.isEnabled(),
-                codes: ClipRelayPreferences.phoneMaskCodes.isEnabled(), forDetail: expanded == record.id)
+            let masked = showingDetail
+                ? HistoryPrivacy.masksDetail(title, codes: maskCodes)
+                : HistoryPrivacy.masksSummary(title, sensitive: maskSensitive, codes: maskCodes)
             let card = itemCard(id: record.id, title: masked ? "••••••" : title, kind: record.kind,
                                 device: record.sourceDevice, select: { $0.select(record) })
             let addPhrase: (Keyboard) -> Void = { k in
