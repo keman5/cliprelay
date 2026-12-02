@@ -126,10 +126,51 @@ try {
   await page.getByRole('tab', { name: '全部 (2)', exact: true }).click();
   await search.fill('');
   await page.getByText('后台 Edge 验证：真实账号持久化', { exact: true }).waitFor();
+
+  const categoryBeforeRename = page.getByRole('tab', { name: '回归分类 (0)', exact: true });
+  await categoryBeforeRename.click();
+  await page.locator('#composer-category-select').selectOption('回归分类');
+  const categoryTabWithOldData = await context.newPage();
+  await categoryTabWithOldData.goto(base);
+  const oldCategory = categoryTabWithOldData.getByRole('tab', { name: '回归分类 (0)', exact: true });
+  await oldCategory.click();
+  await categoryTabWithOldData.locator('#composer-category-select').selectOption('回归分类');
+
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '分类管理', exact: true }).click();
+  await categories.getByRole('button', { name: '重命名分类 回归分类' }).click();
+  const nameInput = categories.getByLabel('修改分类 回归分类 名称');
+  const rename = categories.getByRole('button', { name: '确认重命名 回归分类' });
+  await nameInput.fill('ALL');
+  await rename.click();
+  await categories.getByRole('alert').filter({ hasText: '该分类名称为系统保留名称' }).waitFor();
+  await nameInput.fill('已改名分类');
+  await rename.click();
+  await categories.getByText('已改名分类', { exact: true }).waitFor();
+  await categories.getByRole('button', { name: '完成', exact: true }).click();
+  const renamed = page.getByRole('tab', { name: '已改名分类 (0)', exact: true });
+  assert.equal(await renamed.getAttribute('aria-selected'), 'true');
+  assert.equal(await page.locator('#composer-category-select').inputValue(), '已改名分类');
+
+  await categoryTabWithOldData.getByRole('navigation', { name: '主导航' })
+    .getByRole('button', { name: '分类管理', exact: true }).click();
+  const oldManager = categoryTabWithOldData.getByRole('dialog', { name: '分类管理' });
+  await oldManager.getByRole('button', { name: '删除分类 回归分类' }).click();
+  await oldManager.getByRole('alert').filter({ hasText: '保存失败' }).waitFor();
+  await oldManager.getByRole('button', { name: '完成', exact: true }).click();
+  assert.equal(await oldCategory.getAttribute('aria-selected'), 'true');
+  assert.equal(await categoryTabWithOldData.locator('#composer-category-select').inputValue(), '回归分类');
+  await categoryTabWithOldData.close();
+
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '分类管理', exact: true }).click();
+  await categories.getByRole('button', { name: '删除分类 已改名分类' }).click();
+  await categories.getByText('已改名分类', { exact: true }).waitFor({ state: 'hidden' });
+  await categories.getByRole('button', { name: '完成', exact: true }).click();
+  assert.equal(await page.getByRole('tab', { name: '全部 (2)', exact: true }).getAttribute('aria-selected'), 'true');
+  assert.equal(await page.locator('#composer-category-select').inputValue(), '未分类');
   assert.deepEqual(errors, []);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await context.close();
-  console.log('PASS: Edge registration, saves, stale-tab conflict, history filters and pagination, reauthentication, persistence, and mobile width');
+  console.log('PASS: Edge account, draft, persistence, history, category updates, stale-tab conflicts, and mobile width');
   console.log('Test user (cleanup via D1): ' + username);
 } finally { await browser.close(); }

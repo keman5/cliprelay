@@ -32,7 +32,12 @@ export const INITIAL_CATEGORIES = [DEFAULT_CATEGORY, '代码片段', '终端命�
 export const MAX_CATEGORY_LENGTH = 16;
 export const MAX_TAG_LENGTH = 24;
 
-export const isReservedCategory = (name: string) => ['全部', '收藏', 'ALL', 'FAVORITES'].includes(name);
+export function categoryNameIssue(name: unknown): 'empty' | 'length' | 'reserved' | null {
+  if (typeof name !== 'string' || !name.trim()) return 'empty';
+  if (name.length > MAX_CATEGORY_LENGTH) return 'length';
+  if (['全部', '收藏', 'ALL', 'FAVORITES'].includes(name)) return 'reserved';
+  return null;
+}
 
 export type AuthMode = 'login' | 'register';
 
@@ -107,7 +112,7 @@ export function validWorkspace(value: unknown): value is WorkspaceUpdate {
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
       !Array.isArray(categories) || !Array.isArray(items)) return false;
   if (!categories.length || categories.length > 100 || !categories.includes(DEFAULT_CATEGORY) ||
-      !categories.every(category => boundedText(category, MAX_CATEGORY_LENGTH) && !isReservedCategory(category)) ||
+      !categories.every(category => categoryNameIssue(category) === null) ||
       new Set(categories.map(category => category.toLowerCase())).size !== categories.length) return false;
   return items.length <= MAX_ITEMS_PER_ACCOUNT && items.every(item => validItem(item, categories)) &&
     new Set(items.map(item => item.id)).size === items.length;

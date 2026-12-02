@@ -28,7 +28,7 @@ import { ClipboardItemRow } from './components/ClipboardItemRow';
 import { AuthModal } from './components/AuthModal';
 import { CategoryManagerModal } from './components/CategoryManagerModal';
 
-import { DEFAULT_CATEGORY, INITIAL_LOCKOUT_HOURS, LOGIN_FAILURE_LIMIT, MAX_CONTENT_LENGTH, MAX_ITEMS_PER_ACCOUNT, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, type AuthMode, type ClipboardItem } from '../shared/clipnote';
+import { DEFAULT_CATEGORY, INITIAL_LOCKOUT_HOURS, LOGIN_FAILURE_LIMIT, MAX_CONTENT_LENGTH, MAX_ITEMS_PER_ACCOUNT, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, type AuthMode, type ClipboardItem, type UserAccount, type ValidationResult } from '../shared/clipnote';
 import { initialHistoryView, reduceHistoryView } from './utils/historyView';
 import { useWorkspace } from './utils/useWorkspace';
 
@@ -113,29 +113,34 @@ export default function App() {
   const handleChangeItemCategory = (itemId: string, category: string) => editAccount((account) => updateItemCategory(account, itemId, category));
 
   // Category Management
-  const handleAddCategory = async (name: string) => {
-    const change = await editAccount((account) => addCategory(account, name), (result) => result.valid);
+  const saveCategoryChange = async (edit: (account: UserAccount) => ValidationResult): Promise<ValidationResult> => {
+    const change = await editAccount(edit, (result) => result.valid);
     if (!change) return { valid: false, error: '未登录' };
     if (change.result.valid && !change.saved) return { valid: false, error: '保存失败，请查看页面提示后重试' };
     return change.result;
   };
 
+  const handleAddCategory = (name: string) => saveCategoryChange((account) => addCategory(account, name));
+
   const handleRenameCategory = async (oldName: string, newName: string) => {
-    const change = await editAccount((account) => renameCategory(account, oldName, newName), (result) => result.valid);
-    if (!change) return { valid: false, error: '未登录' };
-    if (change.result.valid) {
-      if (!change.saved) return { valid: false, error: '保存失败，请查看页面提示后重试' };
-      dispatchHistory({ type: 'replaceCategory', previous: oldName, category: newName.trim() });
-      if (composerCategory === oldName) setComposerCategory(newName.trim());
+    const category = newName.trim();
+    const result = await saveCategoryChange((account) => renameCategory(account, oldName, category));
+    if (result.valid) {
+      dispatchHistory({ type: 'replaceCategory', previous: oldName, category });
+      setComposerCategory((selected) => selected === oldName ? category : selected);
     }
-    return change.result;
+    return result;
   };
 
-  const handleDeleteCategory = (name: string) => {
-    if (!currentUser) return;
-    void editAccount((account) => deleteCategory(account, name));
-    dispatchHistory({ type: 'replaceCategory', previous: name, category: 'ALL' });
-    if (composerCategory === name) setComposerCategory(DEFAULT_CATEGORY);
+  const handleDeleteCategory = async (name: string) => {
+    const result = await saveCategoryChange((account) => deleteCategory(account, name)
+      ? { valid: true }
+      : { valid: false, error: '该分类不存在或不可删除' });
+    if (result.valid) {
+      dispatchHistory({ type: 'replaceCategory', previous: name, category: 'ALL' });
+      setComposerCategory((selected) => selected === name ? DEFAULT_CATEGORY : selected);
+    }
+    return result;
   };
 
   // Compute derived data

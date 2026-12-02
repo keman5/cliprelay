@@ -15,6 +15,10 @@ test('workspace validation rejects malformed and oversized data', () => {
   assert.equal(validWorkspace(data), true);
   assert.equal(validWorkspace({ ...data, revision: -1 }), false);
   assert.equal(validWorkspace({ ...data, categories: ['未分类', '未分类'] }), false);
+  assert.equal(validWorkspace({ ...data, categories: ['未分类', 'ALL'] }), false);
+  assert.equal(validWorkspace({ ...data, categories: ['未分类', '   '] }), false);
+  assert.equal(validWorkspace({ ...data, categories: ['未分类', 'a'.repeat(17)] }), false);
+  assert.equal(validWorkspace({ ...data, categories: ['未分类', ' 旧分类 '] }), true);
   assert.equal(validWorkspace({ ...data, items: [null] }), false);
   assert.equal(validWorkspace({ ...data, items: [...data.items, ...data.items] }), false);
   assert.equal(validWorkspace({ ...data, items: [{ ...data.items[0], content: 'x'.repeat(5001) }] }), false);

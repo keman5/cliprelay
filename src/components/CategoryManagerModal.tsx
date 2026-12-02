@@ -1,15 +1,15 @@
 import React, { useState } from 'react';
 import { X, Plus, Trash2, Edit2, Check, FolderKanban } from 'lucide-react';
-import { DEFAULT_CATEGORY, MAX_CATEGORY_LENGTH, type ClipboardItem } from '../../shared/clipnote';
+import { DEFAULT_CATEGORY, MAX_CATEGORY_LENGTH, type ClipboardItem, type ValidationResult } from '../../shared/clipnote';
 
 interface CategoryManagerModalProps {
   isOpen: boolean;
   categories: string[];
   items: ClipboardItem[];
   onClose: () => void;
-  onAddCategory: (name: string) => Promise<{ valid: boolean; error?: string }>;
-  onRenameCategory: (oldName: string, newName: string) => Promise<{ valid: boolean; error?: string }>;
-  onDeleteCategory: (name: string) => void;
+  onAddCategory: (name: string) => Promise<ValidationResult>;
+  onRenameCategory: (oldName: string, newName: string) => Promise<ValidationResult>;
+  onDeleteCategory: (name: string) => Promise<ValidationResult>;
 }
 
 export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
@@ -60,6 +60,12 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
     } else {
       setEditingCat(null);
     }
+  };
+
+  const handleDelete = async (name: string) => {
+    setErrorMsg(null);
+    const result = await onDeleteCategory(name);
+    if (!result.valid) setErrorMsg(result.error || '删除分类失败');
   };
 
   return (
@@ -190,7 +196,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onDeleteCategory(cat)}
+                          onClick={() => handleDelete(cat)}
                           aria-label={`删除分类 ${cat}`}
                           className="p-1.5 text-neutral-500 hover:text-red-600 hover:bg-red-50 rounded transition-colors"
                         >

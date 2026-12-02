@@ -1,6 +1,6 @@
 import {
   DEFAULT_CATEGORY, MAX_CATEGORY_LENGTH, MAX_CONTENT_LENGTH, MAX_ITEMS_PER_ACCOUNT, MAX_TAG_LENGTH,
-  isReservedCategory, type ClipboardItem, type UserAccount, type ValidationResult,
+  categoryNameIssue, type ClipboardItem, type UserAccount, type ValidationResult,
 } from '../../shared/clipnote';
 
 export interface AddItemInput {
@@ -146,17 +146,19 @@ export function updateItemCategory(account: UserAccount, itemId: string, newCate
   return true;
 }
 
+function categoryNameError(name: string, previous?: string): string | undefined {
+  switch (categoryNameIssue(name)) {
+    case 'empty': return previous === undefined ? '分类名称不能为空' : '新分类名称不能为空';
+    case 'length': return `分类名称最多 ${MAX_CATEGORY_LENGTH} 个字符`;
+    case 'reserved': return '该分类名称为系统保留名称';
+    case null: return undefined;
+  }
+}
+
 export function addCategory(account: UserAccount, categoryName: string): ValidationResult {
   const trimmed = categoryName.trim();
-  if (!trimmed) {
-    return { valid: false, error: '分类名称不能为空' };
-  }
-  if (trimmed.length > MAX_CATEGORY_LENGTH) {
-    return { valid: false, error: `分类名称最多 ${MAX_CATEGORY_LENGTH} 个字符` };
-  }
-  if (isReservedCategory(trimmed)) {
-    return { valid: false, error: '该分类名称为系统保留名称' };
-  }
+  const error = categoryNameError(trimmed);
+  if (error) return { valid: false, error };
   if (account.categories.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
     return { valid: false, error: '该分类已存在' };
   }
@@ -169,12 +171,8 @@ export function renameCategory(account: UserAccount, oldName: string, newName: s
     return { valid: false, error: '默认“未分类”不可重命名' };
   }
   const trimmed = newName.trim();
-  if (!trimmed) {
-    return { valid: false, error: '新分类名称不能为空' };
-  }
-  if (trimmed.length > MAX_CATEGORY_LENGTH) {
-    return { valid: false, error: `分类名称最多 ${MAX_CATEGORY_LENGTH} 个字符` };
-  }
+  const error = categoryNameError(trimmed, oldName);
+  if (error) return { valid: false, error };
   if (account.categories.some((c) => c !== oldName && c.toLowerCase() === trimmed.toLowerCase())) {
     return { valid: false, error: '同名分类已存在' };
   }
