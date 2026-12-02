@@ -658,16 +658,27 @@ final class Exchange {
         try library.save(clip, source: "Local", targeted: (me, peers))
     }
 
-    func flushCopies(to peer: Peer, cloud: Cloud?, ids: [String]? = nil) async throws {
-        for id in try ids ?? library.deliveries.sharedSends(peer) {
+    func prepareCopies(to peer: Peer) throws {
+        for id in try library.deliveries.sharedSends(peer) {
             try Task.checkCancellation()
             guard transferAllowed() else { return }
             _ = try library.prepareSharedSend(id, from: me, to: peer)
-            if ids != nil {
-                _ = try await flush(to: peer, cloud: cloud, only: id)
-            }
         }
-        if ids == nil { _ = try await flush(to: peer, cloud: cloud) }
+    }
+
+    func flushCopies(to peer: Peer, cloud: Cloud?) async throws {
+        try prepareCopies(to: peer)
+        guard transferAllowed() else { return }
+        _ = try await flush(to: peer, cloud: cloud)
+    }
+
+    func flushCopy(_ id: String, to peer: Peer, cloud: Cloud?, preparingAtMost maxBytes: Int? = nil) async throws {
+        try Task.checkCancellation()
+        guard transferAllowed() else { return }
+        let prepared = try library.prepareSharedSend(id, from: me, to: peer, maxBytes: maxBytes ?? .max)
+        // Extensions only send copies they could prepare within their memory budget.
+        guard prepared || maxBytes == nil else { return }
+        _ = try await flush(to: peer, cloud: cloud, only: id)
     }
 
     @discardableResult func flush(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil, only idFilter: String? = nil) async throws -> [String] {

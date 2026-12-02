@@ -330,11 +330,7 @@ import Network
             startNetworking()
             let cloud = try? Cloud.configured()
             Task {
-                await withTaskGroup(of: Void.self) { group in
-                    for peer in peers {
-                        group.addTask { _ = try? await transfer.flushCopies(to: peer, cloud: cloud, ids: Array(ids)) }
-                    }
-                }
+                await transfer.flushNewCopies(ids, to: peers, cloud: cloud)
                 reload()
             }
         }

@@ -18,6 +18,20 @@ extension Exchange {
         }
     }
 
+    func flushNewCopies(_ ids: Set<String>, to recipients: [Peer], cloud: Cloud?) async {
+        await withTaskGroup(of: Void.self) { group in
+            for peer in recipients {
+                group.addTask {
+                    do {
+                        for id in ids { try await self.flushCopy(id, to: peer, cloud: cloud) }
+                    } catch {
+                        // Leave the remaining work queued for this peer's next sync.
+                    }
+                }
+            }
+        }
+    }
+
     @MainActor
     func synchronize(_ recipients: [Peer], sending clipID: UUID?, cloud: Cloud?, lanPull: LANPullPolicy,
                      shouldContinue: () -> Bool) async throws -> SyncResult? {
@@ -44,11 +58,8 @@ extension Exchange {
                 continue
             }
 
-            do {
-                for id in try library.deliveries.sharedSends(peer) {
-                    _ = try library.prepareSharedSend(id, from: me, to: peer)
-                }
-            } catch { result.failures.append(peer.name) }
+            do { try prepareCopies(to: peer) }
+            catch { result.failures.append(peer.name) }
             do { result.routes += try await flush(to: peer, cloud: cloud) }
             catch { result.recordFailure(from: peer) }
             do { result.routes += try await flushForwarded(to: peer, cloud: cloud) }

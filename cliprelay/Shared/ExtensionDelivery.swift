@@ -11,9 +11,7 @@ enum ExtensionDelivery {
         for peer in peers {
             for id in ids {
                 guard !Task.isCancelled else { return }
-                // Keep large attachments in the durable queue for the containing app.
-                guard (try? library.prepareSharedSend(id, from: identity, to: peer, maxBytes: 1_000_000)) == true else { continue }
-                _ = try? await exchange.flush(to: peer, cloud: cloud, only: id)
+                try? await exchange.flushCopy(id, to: peer, cloud: cloud, preparingAtMost: 1_000_000)
             }
         }
     }

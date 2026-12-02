@@ -783,6 +783,7 @@ enum QA {
         try sender.queue(groupClip)
         guard try await sender.flush(to: destination.me.peer, cloud: nil, address: .hostPort(host: "127.0.0.1", port: 48234)) == ["LAN"],
               try destination.library.clip(groupClip.id.uuidString).bytes == groupClip.bytes else { throw RelayFailure.invalid }
+        try await testCopyDelivery(from: sender, to: destination)
         let targeted = Clip.text("Only the selected device")
         try sender.library.devices.pair(disabled.me.peer)
         try disabled.library.devices.pair(sender.me.peer, address: "127.0.0.1:48236")
@@ -861,6 +862,32 @@ enum QA {
               try sender.library.devices.trustedDirectoryDevices() == [offlineHub.me.peer]
         else { throw RelayFailure.invalid }
         print("PASS multiple trusted devices, overlapping members, and independent removal")
+    }
+
+    private static func testCopyDelivery(from sender: Exchange, to destination: Exchange) async throws {
+        let peer = destination.me.peer
+        let address = try sender.library.devices.lanAddress(peer)
+        try sender.library.devices.setLANAddress("127.0.0.1:48234", peer: peer)
+        defer { try? sender.library.devices.setLANAddress(address, peer: peer) }
+        let clip = Clip.text("Queued copy with a preparation limit")
+        let id = clip.id.uuidString
+        try sender.library.saveCopies([clip], source: "QA", sendToPeers: true)
+
+        try await sender.flushCopy(id, to: peer, cloud: nil, preparingAtMost: 0)
+        guard try sender.library.deliveries.sharedSends(peer).contains(id),
+              try sender.library.deliveries.pending(id, peer: peer) == nil,
+              (try? destination.library.clip(id)) == nil else { throw RelayFailure.invalid }
+
+        guard try sender.library.prepareSharedSend(id, from: sender.me, to: peer) else { throw RelayFailure.invalid }
+        try await sender.flushCopy(id, to: peer, cloud: nil, preparingAtMost: 1_000_000)
+        guard try sender.library.deliveries.pending(id, peer: peer) != nil,
+              (try? destination.library.clip(id)) == nil else { throw RelayFailure.invalid }
+
+        try await sender.flushCopy(id, to: peer, cloud: nil)
+        guard try sender.library.deliveries.deliveryStates(id)[peer.id] == .received,
+              try destination.library.clip(id).bytes == clip.bytes else { throw RelayFailure.invalid }
+        try sender.library.delete(id)
+        print("PASS extension copy limits preserve queued work and the main app can retry sealed copies")
     }
 
     private static func testForegroundDiscovery(from phone: Exchange, observedBy mac: Exchange) async throws {
