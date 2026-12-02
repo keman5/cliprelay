@@ -131,6 +131,26 @@ final class Library {
                  .text(received.map { $0 ? "1" : "0" } ?? ""), .text(clip.sourceDevice ?? "")])
     }
 
+    // A replay may carry different capture metadata, but its payload must match the stored ID.
+    private func containsMatchingClip(_ clip: Clip) throws -> Bool {
+        let blobs = try database.query("SELECT data FROM clips WHERE id=?", [.text(clip.id.uuidString)]) {
+            SQLiteColumn.blob($0, 0)
+        }
+        guard let blob = blobs.first else { return false }
+        let existing = try Codec.read(Clip.self, blob)
+        guard existing.bytes == clip.bytes, existing.type == clip.type,
+              existing.plain == clip.plain, existing.kind == clip.kind else { throw RelayFailure.invalid }
+        return true
+    }
+
+    private func inheritExpiry(from previousID: String, to id: String) throws {
+        try database.run("""
+            UPDATE clips SET (expires,expiry_seconds)=
+                (SELECT expires,expiry_seconds FROM clips WHERE id=?)
+            WHERE id=?
+            """, [.text(previousID), .text(id)])
+    }
+
     // Incoming messages and archives retain their original IDs for retries and acknowledgements.
     func save(_ clip: Clip, source: String, sendToPeers: Bool = false, received: Bool = false,
               privateToDevice: Bool = false, targeted: (sender: Identity, peers: [Peer])? = nil,
@@ -138,23 +158,15 @@ final class Library {
         try database.write {
             try clip.validate()
             let id = clip.id.uuidString
-            let stored = try database.query("SELECT data FROM clips WHERE id=?", [.text(id)], {SQLiteColumn.blob($0,0)}).first
-            if let previous = stored {
-                let existing = try Codec.read(Clip.self, previous)
-                guard existing.bytes == clip.bytes, existing.type == clip.type, existing.plain == clip.plain,
-                      existing.kind == clip.kind else { throw RelayFailure.invalid }
-            } else {
+            let alreadyStored = try containsMatchingClip(clip)
+            if !alreadyStored {
                 let key = clip.historyContentKey
                 let duplicate = received ? try database.query("SELECT id FROM clipboard_history WHERE content_key=?", [.text(key)]) {
                     SQLiteColumn.text($0, 0)
                 }.first : nil
                 try insert(clip, source: source, key: key, received: received, captured: received ? .now : nil)
                 if let duplicate {
-                    try database.run("""
-                        UPDATE clips SET (expires,expiry_seconds)=
-                            (SELECT expires,expiry_seconds FROM clips WHERE id=?)
-                        WHERE id=?
-                        """, [.text(duplicate), .text(id)])
+                    try inheritExpiry(from: duplicate, to: id)
                 }
             }
             if sendToPeers {
@@ -169,7 +181,7 @@ final class Library {
                     throw RelayFailure.unauthorized
                 }
                 try deliveries.enqueueTargeted(self.clip(id), clipID: id, from: targeted.sender, to: targeted.peers,
-                                               resending: stored != nil)
+                                               resending: alreadyStored)
             }
             if let (receipt, peer, wire) = terminalReceipt {
                 try deliveries.enqueueReceipt(receipt, to: peer, wire: wire)
@@ -212,11 +224,7 @@ final class Library {
                         try database.run("INSERT OR IGNORE INTO private_clips VALUES(?)", [.text(id)])
                     }
                     if let existing {
-                        try database.run("""
-                            UPDATE clips SET (expires,expiry_seconds)=
-                                (SELECT expires,expiry_seconds FROM clips WHERE id=?)
-                            WHERE id=?
-                            """, [.text(existing.id.uuidString), .text(id)])
+                        try inheritExpiry(from: existing.id.uuidString, to: id)
                     }
                 }
                 if shouldQueue {
@@ -447,14 +455,7 @@ final class Library {
             for (clip, source, pinned) in records {
                 try clip.validate()
                 let id = clip.id.uuidString
-                if let previous = try database.query("SELECT data FROM clips WHERE id=?", [.text(id)], { SQLiteColumn.blob($0, 0) }).first {
-                    let existing = try Codec.read(Clip.self, previous)
-                    guard existing.bytes == clip.bytes, existing.type == clip.type, existing.plain == clip.plain,
-                          existing.kind == clip.kind else {
-                        throw RelayFailure.invalid
-                    }
-                    continue
-                }
+                if try containsMatchingClip(clip) { continue }
                 try insert(clip, source: source, pinned: pinned, key: clip.historyContentKey, received: nil)
                 if sendToPeers { try deliveries.enqueueSharedCopies(id, allowExisting: false) }
                 added += 1

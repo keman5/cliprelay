@@ -601,6 +601,38 @@ enum QA {
         let restored = try library.page()
         guard restored.count == 1, restored.first?.id == copiedAfterDeletion.id.uuidString else { throw RelayFailure.invalid }
         print("PASS clipboard history deduplicates content, preserves pinning and accepts a new copy after deletion")
+
+        let id = copiedAfterDeletion.id.uuidString
+        var replay = copiedAfterDeletion
+        replay.name = "A different name for the same payload"
+        guard try library.importArchive([(replay, "Archive", true)]) == 0,
+              try library.clip(id).name == copiedAfterDeletion.name else { throw RelayFailure.invalid }
+        let invalidBatchEntry = Clip.text("Should roll back if the next archive entry conflicts")
+        var conflict = replay
+        conflict.bytes = Data("Different payload with the same ID".utf8)
+        do {
+            _ = try library.importArchive([(invalidBatchEntry, "Archive", false), (conflict, "Archive", false)])
+            throw RelayFailure.storage
+        } catch RelayFailure.invalid {
+            guard try !library.existingHistoryIDs().contains(invalidBatchEntry.id.uuidString),
+                  try library.clip(id).bytes == copiedAfterDeletion.bytes else { throw RelayFailure.storage }
+        }
+
+        let now = Date(timeIntervalSince1970: floor(Date.now.timeIntervalSince1970))
+        try library.setExpiry(id, after: 120, now: now)
+        let richCopy = Clip(name: "Same content", type: "public.rtf",
+                            bytes: Data(#"{\rtf1 Same content}"#.utf8), plain: copiedAfterDeletion.text)
+        try library.saveCopies([richCopy], source: "Notes")
+        let remoteCopy = Clip.text("Same content")
+        try library.save(remoteCopy, source: device.peer.name, received: true)
+        let connection = try SQLiteConnection(dir.appendingPathComponent(Library.databaseFilename), readOnly: true)
+        let inherited = try connection.query("SELECT expires,expiry_seconds FROM clips WHERE id IN (?,?)",
+                                             [.text(richCopy.id.uuidString), .text(remoteCopy.id.uuidString)]) {
+            (sqlite3_column_double($0, 0), sqlite3_column_double($0, 1))
+        }
+        guard inherited.count == 2, inherited.allSatisfy({ $0 == (now.timeIntervalSince1970 + 120, 120) })
+        else { throw RelayFailure.invalid }
+        print("PASS archive replays preserve the original payload and duplicate copies inherit expiry")
     }
     #if os(macOS)
     @MainActor private static func testListenerRecovery(_ exchange: Exchange, occupiedPort: UInt16) async throws {
