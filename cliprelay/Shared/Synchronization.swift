@@ -45,7 +45,7 @@ extension Exchange {
             }
 
             do {
-                for id in try library.sharedSends(peer) {
+                for id in try library.deliveries.sharedSends(peer) {
                     _ = try library.prepareSharedSend(id, from: me, to: peer)
                 }
             } catch { result.failures.append(peer.name) }

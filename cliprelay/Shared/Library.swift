@@ -40,17 +40,11 @@ struct SavedPhrase: Identifiable, Codable, Equatable {
     }
 }
 
-enum DeliveryState: String {
-    case pending, received, relayed
-}
-
 final class Library {
     let root: URL
     private let database: SQLiteConnection
     private typealias Value = SQLiteConnection.Value
-    private struct DeliveryKey: Hashable { let id: String; let peer: String }
-    private var sending: Set<DeliveryKey> = []
-    private var pullLeases: [DeliveryKey: Date] = [:]
+    let deliveries: DeliveryQueue
     private struct PageKey: Equatable {
         let kind: String, search: String, offset: Int
         let pinnedFirst: Bool
@@ -69,6 +63,7 @@ final class Library {
         self.root = root
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         database = try SQLiteConnection(root.appendingPathComponent("history.sqlite"), readOnly: false)
+        deliveries = DeliveryQueue(database: database)
         try LibrarySchema.prepare(database) { phrase in
             if (try? phrase.validate()) != nil, try phraseCount() < 1000 { try savePhrase(phrase) }
         }
@@ -103,10 +98,7 @@ final class Library {
     func usage() throws -> Usage {
         let sql = """
             SELECT COUNT(DISTINCT content_key),COALESCE(SUM(length(data)),0),
-            (SELECT COUNT(*) FROM pending)+(SELECT COUNT(*) FROM forward)+(SELECT COUNT(*) FROM receipt_outbox)
-            +(SELECT COUNT(*) FROM share_send s WHERE NOT EXISTS (SELECT 1 FROM pending p WHERE p.id=s.id AND p.peer=s.peer)),
-            (SELECT COALESCE(SUM(length(wire)),0) FROM pending)+(SELECT COALESCE(SUM(length(wire)),0) FROM forward)
-            +(SELECT COALESCE(SUM(length(wire)),0) FROM receipt_outbox)
+            \(DeliveryQueue.usageColumns)
             FROM clips
             """
         guard let value = try database.query(sql, [], { row in
@@ -153,7 +145,7 @@ final class Library {
                 }
             }
             if sendToPeers {
-                try database.run("INSERT OR IGNORE INTO share_send SELECT ?, id FROM effective_peers", [.text(id)])
+                try deliveries.enqueueSharedCopies(id)
             }
             if privateToDevice || clip.deviceOnly == true || targeted != nil {
                 try database.run("INSERT OR IGNORE INTO private_clips VALUES(?)", [.text(id)])
@@ -163,29 +155,11 @@ final class Library {
                 guard !targeted.peers.isEmpty, targeted.peers.allSatisfy(allowed.contains) else {
                     throw RelayFailure.unauthorized
                 }
-                var targetedClip = try self.clip(id)
-                targetedClip.deviceOnly = true
-                targetedClip.date = .now
-                for peer in targeted.peers {
-                    let previous = try deliveryEvent(id, to: peer)
-                    guard try pending(previous, peer: peer) == nil else { continue }
-                    guard stored != nil else {
-                        try queue(id, peer: peer, wire: targetedClip.sealForDelivery(from: targeted.sender, to: peer))
-                        continue
-                    }
-                    // Each deliberate resend needs its own ID for receipts and the immutable relay object.
-                    var resend = targetedClip
-                    resend.id = UUID()
-                    let event = resend.id.uuidString
-                    try queue(event, peer: peer, wire: resend.sealForDelivery(from: targeted.sender, to: peer))
-                    try database.run("INSERT OR REPLACE INTO resend_events VALUES(?,?,?)", [.text(id), .text(peer.id), .text(event)])
-                    try database.run("DELETE FROM delivery_receipts WHERE id=? AND peer=?", [.text(previous), .text(peer.id)])
-                    try completeSharedSend(id, to: peer)
-                }
+                try deliveries.enqueueTargeted(self.clip(id), clipID: id, from: targeted.sender, to: targeted.peers,
+                                               resending: stored != nil)
             }
             if let (receipt, peer, wire) = terminalReceipt {
-                try database.run("INSERT OR IGNORE INTO receipt_outbox VALUES(?,?,?,?)",
-                        [.text(receipt.id.uuidString), .text(peer.id), .text(receipt.digest), .bytes(wire)])
+                try deliveries.enqueueReceipt(receipt, to: peer, wire: wire)
             }
             try prune(protecting: [id])
         }
@@ -233,7 +207,7 @@ final class Library {
                     }
                 }
                 if shouldQueue {
-                    try database.run("INSERT OR IGNORE INTO share_send SELECT ?, id FROM effective_peers", [.text(id)])
+                    try deliveries.enqueueSharedCopies(id)
                 }
                 saved.insert(id)
             }
@@ -247,13 +221,18 @@ final class Library {
     }
 
     private func prune(protecting saved: Set<String>) throws {
-        try database.run("DELETE FROM clips WHERE pinned=0 AND id NOT IN (SELECT id FROM hub_history) AND rowid NOT IN (SELECT rowid FROM clips WHERE id NOT IN (SELECT id FROM hub_history) ORDER BY rowid DESC LIMIT 1000) AND id NOT IN (SELECT id FROM pending) AND id NOT IN (SELECT id FROM share_send) AND id NOT IN (SELECT clip FROM resend_events JOIN pending ON event=pending.id)")
+        try database.run("""
+            DELETE FROM clips WHERE pinned=0 AND id NOT IN (SELECT id FROM hub_history)
+            AND rowid NOT IN (
+                SELECT rowid FROM clips WHERE id NOT IN (SELECT id FROM hub_history) ORDER BY rowid DESC LIMIT 1000
+            )
+            AND id NOT IN (\(DeliveryQueue.queuedClipIDs))
+            """)
         var size = try database.query("SELECT COALESCE(SUM(length(data)),0) FROM clips WHERE id NOT IN (SELECT id FROM hub_history)") { sqlite3_column_int64($0, 0) }.first ?? 0
         guard size > 160_000_000 else { return }
         let removable = try database.query("""
             SELECT id,length(data) FROM clips WHERE pinned=0
-            AND id NOT IN (SELECT id FROM pending) AND id NOT IN (SELECT id FROM share_send)
-            AND id NOT IN (SELECT clip FROM resend_events JOIN pending ON event=pending.id)
+            AND id NOT IN (\(DeliveryQueue.queuedClipIDs))
             AND id NOT IN (SELECT id FROM hub_history)
             ORDER BY rowid
             """) { (SQLiteColumn.text($0, 0), sqlite3_column_int64($0, 1)) }
@@ -406,6 +385,7 @@ final class Library {
     private init(readOnly root: URL) throws {
         self.root = root
         database = try SQLiteConnection(root.appendingPathComponent("history.sqlite"), readOnly: true)
+        deliveries = DeliveryQueue(database: database)
     }
 
     func history(search: String = "") throws -> [Summary] {
@@ -467,7 +447,7 @@ final class Library {
                     continue
                 }
                 try insert(clip, source: source, pinned: pinned, key: clip.historyContentKey, received: nil)
-                if sendToPeers { try database.run("INSERT INTO share_send SELECT ?, id FROM effective_peers", [.text(id)]) }
+                if sendToPeers { try deliveries.enqueueSharedCopies(id, allowExisting: false) }
                 added += 1
             }
             let size = try database.query("SELECT COALESCE(SUM(length(data)),0) FROM clips") { sqlite3_column_int64($0, 0) }.first ?? 0
@@ -475,19 +455,11 @@ final class Library {
             return added
         }
     }
-    func sharedSends(_ peer: Peer) throws -> [String] {
-        try database.query("SELECT id FROM share_send WHERE peer=? ORDER BY rowid LIMIT 30", [.text(peer.id)]) { SQLiteColumn.text($0, 0) }
-    }
-    func completeSharedSend(_ id: String, to peer: Peer) throws {
-        try database.run("DELETE FROM share_send WHERE id=? AND peer=?", [.text(id), .text(peer.id)])
-    }
     func prepareSharedSend(_ id: String, from me: Identity, to peer: Peer, maxBytes: Int = .max) throws -> Bool {
         return try database.write {
-            let size = try database.query("SELECT length(data) FROM clips JOIN share_send USING(id) WHERE id=? AND peer=?",
-                                 [.text(id), .text(peer.id)]) { sqlite3_column_int64($0, 0) }.first
-            if let size, size <= maxBytes {
-                try queue(id, peer: peer, wire: clip(id).sealForDelivery(from: me, to: peer))
-                try completeSharedSend(id, to: peer)
+            if let size = try deliveries.sharedCopySize(id, to: peer), size <= maxBytes {
+                try deliveries.enqueue(id, to: peer, wire: clip(id).sealForDelivery(from: me, to: peer))
+                try deliveries.completeSharedSend(id, to: peer)
                 return true
             }
             return false
@@ -557,10 +529,7 @@ final class Library {
 
     func clearHistory() throws {
         try database.write {
-            try database.run("DELETE FROM share_send")
-            try database.run("DELETE FROM pending")
-            try database.run("DELETE FROM forward")
-            try database.run("DELETE FROM receipt_outbox")
+            try deliveries.clearPending()
             try database.run("DELETE FROM hub_history")
             try database.run("DELETE FROM clips")
         }
@@ -612,9 +581,7 @@ final class Library {
     private func removeClip(_ id: String) throws {
         try database.run("DELETE FROM clips WHERE id=?", [.text(id)])
         try database.run("DELETE FROM hub_history WHERE id=?", [.text(id)])
-        try database.run("DELETE FROM share_send WHERE id=?", [.text(id)])
-        try database.run("DELETE FROM pending WHERE id=?", [.text(id)])
-        try database.run("DELETE FROM forward WHERE id=?", [.text(id)])
+        try deliveries.removePending(forClip: id)
     }
     func pair(_ peer: Peer, address: String? = nil) throws {
         let sql = "INSERT OR REPLACE INTO peers VALUES(?,?)"
@@ -645,7 +612,7 @@ final class Library {
                 try database.run("INSERT OR IGNORE INTO trusted_directory_devices VALUES(?)", [.text(owner)])
             } else {
                 try removeDirectoryTrust(from: owner)
-                try pruneDirectoryJobs()
+                try deliveries.pruneUntrustedPeers()
             }
         }
     }
@@ -676,18 +643,12 @@ final class Library {
                 try database.run("INSERT INTO directory_members VALUES(?,?,?,unixepoch()+?)",
                         [.text(owner.id),.text(peer.id),.bytes(try Codec.pack(peer)),.text(String(Int(MemberDirectory.lease)))])
             }
-            try pruneDirectoryJobs()
+            try deliveries.pruneUntrustedPeers()
         }
     }
     private func removeDirectoryTrust(from owner: String) throws {
         try database.run("DELETE FROM trusted_directory_devices WHERE owner=?", [.text(owner)])
         try database.run("DELETE FROM directory_members WHERE owner=?", [.text(owner)])
-    }
-    private func pruneDirectoryJobs() throws {
-        try database.run("DELETE FROM pending WHERE peer NOT IN (SELECT id FROM effective_peers)")
-        try database.run("DELETE FROM share_send WHERE peer NOT IN (SELECT id FROM effective_peers)")
-        try database.run("DELETE FROM forward WHERE origin NOT IN (SELECT id FROM effective_peers) OR peer NOT IN (SELECT id FROM effective_peers)")
-        try database.run("DELETE FROM receipt_outbox WHERE peer NOT IN (SELECT id FROM effective_peers)")
     }
     func unpair(_ peer:Peer)throws {
         try database.write {
@@ -698,12 +659,9 @@ final class Library {
             try database.run("DELETE FROM lan_addresses WHERE peer=?", [.text(peer.id)])
             if wasDirectory {
                 try removeDirectoryTrust(from: peer.id)
-                try pruneDirectoryJobs()
+                try deliveries.pruneUntrustedPeers()
             }
-            try database.run("DELETE FROM pending WHERE peer=?",[.text(peer.id)])
-            try database.run("DELETE FROM forward WHERE origin=? OR peer=?",[.text(peer.id),.text(peer.id)])
-            try database.run("DELETE FROM share_send WHERE peer=?", [.text(peer.id)])
-            try database.run("DELETE FROM receipt_outbox WHERE peer=?", [.text(peer.id)])
+            try deliveries.removePending(forPeer: peer)
         }
     }
     func lanAddress(_ peer: Peer) throws -> String {
@@ -712,149 +670,5 @@ final class Library {
     func setLANAddress(_ value: String, peer: Peer) throws {
         guard try peers().contains(peer) else { throw RelayFailure.unauthorized }
         try database.run("INSERT OR REPLACE INTO lan_addresses VALUES(?,?)", [.text(peer.id), .text(value)])
-    }
-    func queue(_ id:String,peer:Peer,wire:Data)throws {
-        try database.run("INSERT OR IGNORE INTO pending SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM effective_peers WHERE id=?) AND (SELECT COALESCE(SUM(length(wire)),0) FROM pending) + ? <= 100000000",[.text(id),.text(peer.id),.bytes(wire),.text(peer.id),.text(String(wire.count))])
-        guard try pending(id,peer:peer) != nil else {throw RelayFailure.storage}
-    }
-    func pending(_ id:String,peer:Peer)throws->Data? {try database.query("SELECT wire FROM pending WHERE id=? AND peer=?",[.text(id),.text(peer.id)]){SQLiteColumn.blob($0,0)}.first}
-    func pendingIDs(_ peer:Peer)throws->[String] {try database.query("SELECT id FROM pending WHERE peer=? ORDER BY rowid LIMIT 30",[.text(peer.id)]){SQLiteColumn.text($0,0)}}
-    func deliveryEvent(_ id: String, to peer: Peer) throws -> String {
-        try database.query("SELECT event FROM resend_events WHERE clip=? AND peer=?", [.text(id), .text(peer.id)]) {
-            SQLiteColumn.text($0, 0)
-        }.first ?? id
-    }
-    func deliveryStates(_ id: String) throws -> [String: DeliveryState] {
-        let rows = try database.query("""
-            WITH events AS (
-                SELECT peer, event FROM resend_events WHERE clip=?
-                UNION ALL SELECT id, ? FROM effective_peers WHERE id NOT IN (SELECT peer FROM resend_events WHERE clip=?)
-            )
-            SELECT events.peer, state FROM events JOIN delivery_receipts d ON d.id=event AND d.peer=events.peer
-            UNION ALL SELECT events.peer, 'pending' FROM events JOIN pending p ON p.id=event AND p.peer=events.peer
-            UNION ALL SELECT events.peer, 'pending' FROM events JOIN share_send s ON s.id=event AND s.peer=events.peer
-            """, [.text(id), .text(id), .text(id)]) {
-                (SQLiteColumn.text($0, 0), DeliveryState(rawValue: SQLiteColumn.text($0, 1)) ?? .pending)
-            }
-        return Dictionary(rows, uniquingKeysWith: { $1 })
-    }
-
-    func cancelPendingDelivery(_ id: String, to peer: Peer) throws -> Bool {
-        database.lock(); defer { database.unlock() }
-        let event = try deliveryEvent(id, to: peer)
-        let key = DeliveryKey(id: event, peer: peer.id)
-        guard !sending.contains(key), !hasPullLease(key) else { return false }
-        let args: [Value] = [.text(event), .text(peer.id)]
-        return try database.write {
-            let exists = try database.query("""
-                SELECT 1 FROM pending WHERE id=? AND peer=?
-                UNION ALL SELECT 1 FROM share_send WHERE id=? AND peer=?
-                """, args + args) { _ in true }.first ?? false
-            if exists {
-                try database.run("INSERT OR IGNORE INTO private_clips SELECT id FROM clips WHERE id=?", [.text(id)])
-                try database.run("DELETE FROM pending WHERE id=? AND peer=?", args)
-                try completeSharedSend(event, to: peer)
-            }
-            return exists
-        }
-    }
-
-    private func hasPullLease(_ key: DeliveryKey) -> Bool {
-        pullLeases[key, default: .distantPast] > .now
-    }
-
-    func claimPending(_ id: String, to peer: Peer, forPull: Bool = false) throws -> Data? {
-        database.lock(); defer { database.unlock() }
-        let key = DeliveryKey(id: id, peer: peer.id)
-        guard !sending.contains(key), !hasPullLease(key), let wire = try pending(id, peer: peer) else { return nil }
-        if forPull {
-            pullLeases = pullLeases.filter { $0.value > .now }
-            // The requester allows eight seconds for the response before retrying.
-            pullLeases[key] = .now.addingTimeInterval(8)
-        } else {
-            sending.insert(key)
-        }
-        return wire
-    }
-
-    func releasePending(_ id: String, to peer: Peer) {
-        database.lock(); defer { database.unlock() }
-        sending.remove(DeliveryKey(id: id, peer: peer.id))
-    }
-
-    func delivered(_ id: String, peer: Peer, state: DeliveryState = .received) throws {
-        _ = try recordDelivery(id, peer: peer, state: state)
-    }
-    private func recordDelivery(_ id: String, peer: Peer, state: DeliveryState, terminalDigest: String? = nil) throws -> Bool {
-        database.lock(); defer { database.unlock() }
-        let key = DeliveryKey(id: id, peer: peer.id)
-        let result: (changed: Bool, releaseLease: Bool) = try database.write {
-            let args: [Value] = [.text(id), .text(peer.id)]
-            // A fast recipient can respond before the origin finishes recording relay acceptance.
-            if let terminalDigest, try pending(id, peer: peer).map(Codec.hash) != terminalDigest {
-                try database.run("""
-                    UPDATE delivery_receipts SET state='received' WHERE id=? AND peer=? AND state='relayed'
-                    AND EXISTS(SELECT 1 FROM relay_delivery_digests
-                               WHERE id=delivery_receipts.id AND peer=delivery_receipts.peer AND digest=?)
-                    """, args + [.text(terminalDigest)])
-                let changed = database.lastChanges != 0
-                if changed { try database.run("DELETE FROM relay_delivery_digests WHERE id=? AND peer=?", args) }
-                return (changed, false)
-            }
-            if state == .relayed, let wire = try pending(id, peer: peer) {
-                try database.run("INSERT OR REPLACE INTO relay_delivery_digests VALUES(?,?,?)", args + [.text(Codec.hash(wire))])
-            }
-            try database.run("""
-                INSERT INTO delivery_receipts SELECT id, peer, ? FROM pending WHERE id=? AND peer=?
-                ON CONFLICT(id,peer) DO UPDATE SET state=excluded.state WHERE state <> 'received'
-                """, [.text(state.rawValue)] + args)
-            try database.run("UPDATE clips SET shared=1 WHERE id=? AND EXISTS(SELECT 1 FROM pending WHERE id=? AND peer=?)",
-                    [.text(id)] + args)
-            try database.run("""
-                DELETE FROM share_send WHERE id=? AND peer=? AND EXISTS(SELECT 1 FROM pending WHERE id=? AND peer=?)
-                """, args + args)
-            try database.run("DELETE FROM pending WHERE id=? AND peer=?", args)
-            if state == .received { try database.run("DELETE FROM relay_delivery_digests WHERE id=? AND peer=?", args) }
-            return (true, true)
-        }
-        if result.releaseLease { pullLeases.removeValue(forKey: key) }
-        return result.changed
-    }
-    func acceptTerminalReceipt(_ receipt: TerminalReceipt, from peer: Peer) throws -> Bool {
-        try recordDelivery(receipt.clip.uuidString, peer: peer, state: .received, terminalDigest: receipt.digest)
-    }
-    func terminalReceipts(to peer: Peer) throws -> [(id: String, wire: Data)] {
-        try database.query("SELECT id,wire FROM receipt_outbox WHERE peer=? ORDER BY rowid LIMIT 30", [.text(peer.id)]) {
-            (SQLiteColumn.text($0, 0), SQLiteColumn.blob($0, 1))
-        }
-    }
-    func removeTerminalReceipt(_ id: String, to peer: Peer) throws {
-        try database.run("DELETE FROM receipt_outbox WHERE id=? AND peer=?", [.text(id), .text(peer.id)])
-    }
-    func stageForward(_ id: String, origin: String, peer: String, wire: Data) throws {
-        database.lock()
-        defer { database.unlock() }
-        let key: [Value] = [.text(id), .text(origin), .text(peer)]
-        try database.run("""
-            INSERT OR IGNORE INTO forward SELECT ?,?,?,?
-            WHERE (SELECT COUNT(*) FROM effective_peers WHERE id IN (?,?))=2
-            AND (SELECT COALESCE(SUM(length(wire)),0) FROM forward)+? <= 60000000
-            """, key + [.bytes(wire), .text(origin), .text(peer), .text(String(wire.count))])
-        guard try database.query("SELECT wire FROM forward WHERE id=? AND origin=? AND peer=?", key, {
-            SQLiteColumn.blob($0, 0)
-        }).first == wire else { throw RelayFailure.storage }
-    }
-    func forwards(to peer: Peer) throws -> [(id: String, origin: String)] {
-        try database.query("SELECT id,origin FROM forward WHERE peer=? ORDER BY rowid LIMIT 30", [.text(peer.id)]) {
-            (SQLiteColumn.text($0, 0), SQLiteColumn.text($0, 1))
-        }
-    }
-    func forward(_ id: String, origin: String, to peer: Peer) throws -> Data? {
-        try database.query("SELECT wire FROM forward WHERE id=? AND origin=? AND peer=?", [.text(id), .text(origin), .text(peer.id)]) {
-            SQLiteColumn.blob($0, 0)
-        }.first
-    }
-    func forwarded(_ id: String, origin: String, to peer: Peer) throws {
-        try database.run("DELETE FROM forward WHERE id=? AND origin=? AND peer=?", [.text(id), .text(origin), .text(peer.id)])
     }
 }

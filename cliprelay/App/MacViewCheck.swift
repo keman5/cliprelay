@@ -1097,13 +1097,13 @@ enum MacViewCheck {
         overrides[ClipRelayPreferences.macAutoSend.key] = false
         defaults.setVolatileDomain(overrides, forName: domain)
         try model.save([.text("Local only")])
-        guard try library.sharedSends(peer).isEmpty else { throw RelayFailure.invalid }
+        guard try library.deliveries.sharedSends(peer).isEmpty else { throw RelayFailure.invalid }
 
         overrides[ClipRelayPreferences.macAutoSend.key] = true
         defaults.setVolatileDomain(overrides, forName: domain)
         let outgoing = Clip.text("Sync to paired devices")
         try model.save([outgoing])
-        guard try library.sharedSends(peer) == [outgoing.id.uuidString] else { throw RelayFailure.invalid }
+        guard try library.deliveries.sharedSends(peer) == [outgoing.id.uuidString] else { throw RelayFailure.invalid }
         print("PASS Mac automatic sync queues items only when enabled")
     }
 
@@ -1134,7 +1134,7 @@ enum MacViewCheck {
         let manual = Clip.text("Manually added during pause")
         try model.save([manual])
         guard try library.recordCount(kind: "") == 2,
-              try library.sharedSends(peer) == [prior.id.uuidString]
+              try library.deliveries.sharedSends(peer) == [prior.id.uuidString]
         else { throw RelayFailure.invalid }
 
         model.recordTransfer("Cloud")
@@ -1153,7 +1153,7 @@ enum MacViewCheck {
         else { throw RelayFailure.invalid }
         try restarted.recordClipboardCopies(in: board, source: "QA", sendToPeers: true)
         guard try library.recordCount(kind: "") == 3,
-              try library.sharedSends(peer).count == 2
+              try library.deliveries.sharedSends(peer).count == 2
         else { throw RelayFailure.invalid }
         print("PASS 15-minute clipboard pause persists across restart and skips paused copies")
     }
@@ -1463,7 +1463,7 @@ enum MacViewCheck {
         guard let imageRow = model.macHistoryRows.first, imageRow.kind == "Image" else { throw RelayFailure.invalid }
         let attachment = ClipAttachment(try library.clip(imageRow.id))
         guard attachment.thumbnail?.width == 4, attachment.byteCount == png.count,
-              try library.sharedSends(peer).isEmpty else { throw RelayFailure.invalid }
+              try library.deliveries.sharedSends(peer).isEmpty else { throw RelayFailure.invalid }
 
         let privateItem = NSPasteboardItem()
         privateItem.setString("Private", forType: .string)
@@ -1487,7 +1487,7 @@ enum MacViewCheck {
         try captureText("Keep one copy")
         let matches = model.macHistoryRows.filter { $0.name == "Keep one copy" }
         guard matches.map(\.id) == [original.id], matches.first?.pinned == true,
-              try library.sharedSends(peer).isEmpty else {
+              try library.deliveries.sharedSends(peer).isEmpty else {
             print("FAIL copying identical content must reuse its pinned history entry without queuing a delivery")
             throw RelayFailure.invalid
         }
@@ -1549,8 +1549,8 @@ enum MacViewCheck {
         do { _ = try fileClip(root); throw RelayFailure.invalid }
         catch RelayFailure.unsupportedFile {}
         try library.clearHistory()
-        guard try library.page().isEmpty, try library.sharedSends(peer).isEmpty,
-              try library.usage().jobs == 0, try library.terminalReceipts(to: peer).isEmpty,
+        guard try library.page().isEmpty, try library.deliveries.sharedSends(peer).isEmpty,
+              try library.usage().jobs == 0, try library.deliveries.terminalReceipts(to: peer).isEmpty,
               try library.pairingDate(peer) == paired else { throw RelayFailure.invalid }
         try library.unpair(peer)
         guard try library.pairingDate(peer) == nil,

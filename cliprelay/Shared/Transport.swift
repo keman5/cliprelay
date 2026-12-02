@@ -437,23 +437,23 @@ final class Exchange {
            let (receipt, peer) = try? envelope.open(me, peers: peers, purpose: "lan-pull") {
             if !receipt.isEmpty {
                 guard let delivered = UUID(uuidString: String(decoding: receipt, as: UTF8.self)) else { throw RelayFailure.invalid }
-                try library.delivered(delivered.uuidString, peer: peer)
+                try library.deliveries.delivered(delivered.uuidString, peer: peer)
             }
-            for id in try library.pendingIDs(peer) {
+            for id in try library.deliveries.pendingIDs(peer) {
                 guard transferAllowed() else { break }
-                if let item = try library.claimPending(id, to: peer, forPull: true) { return item }
+                if let item = try library.deliveries.claimPending(id, to: peer, forPull: true) { return item }
             }
-            for id in try library.sharedSends(peer) {
+            for id in try library.deliveries.sharedSends(peer) {
                 guard transferAllowed() else { break }
                 if try library.prepareSharedSend(id, from: me, to: peer),
-                   let item = try library.claimPending(id, to: peer, forPull: true) { return item }
+                   let item = try library.deliveries.claimPending(id, to: peer, forPull: true) { return item }
             }
             return try Envelope.seal(Data(), from: me, to: peer, purpose: "lan-pull-done")
         }
         if wire.count < 4096,
            let (receipt, peer) = try? envelope.open(me, peers: peers, purpose: "lan-pull-ack"),
            let delivered = UUID(uuidString: String(decoding: receipt, as: UTF8.self)) {
-            try library.delivered(delivered.uuidString, peer: peer)
+            try library.deliveries.delivered(delivered.uuidString, peer: peer)
             return try Envelope.seal(receipt, from: me, to: peer, purpose: "lan-pull-done")
         }
         if wire.count <= Envelope.maxWire, let (data, peer) = try? envelope.open(me, peers: peers) {
@@ -478,7 +478,7 @@ final class Exchange {
         guard forward.wire.count <= Envelope.maxWire else { throw RelayFailure.tooLarge }
         let inner = try Codec.read(Envelope.self, forward.wire)
         guard inner.sender == sender.id, inner.recipient != me.peer.id else { throw RelayFailure.unauthorized }
-        try library.stageForward(forward.id.uuidString, origin: sender.id, peer: inner.recipient, wire: forward.wire)
+        try library.deliveries.stageForward(forward.id.uuidString, origin: sender.id, peer: inner.recipient, wire: forward.wire)
         didUpdateDelivery?()
         return try Envelope.seal(Data(forward.id.uuidString.utf8), from: me, to: sender, purpose: "forward-ack")
     }
@@ -533,7 +533,7 @@ final class Exchange {
               receipt.digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
             throw RelayFailure.invalid
         }
-        if try library.acceptTerminalReceipt(receipt, from: peer) { didUpdateDelivery?() }
+        if try library.deliveries.acceptTerminalReceipt(receipt, from: peer) { didUpdateDelivery?() }
         return (receipt.id, peer)
     }
     private func write(_ data:Data,on c:NWConnection,pairing:Bool,done:@escaping (NWError?)->Void) {
@@ -649,8 +649,8 @@ final class Exchange {
         try library.save(clip,source:"Local")
         let clip = try library.clip(clip.id.uuidString)
         for peer in try library.peers() {
-            if try library.pending(clip.id.uuidString,peer:peer) == nil {
-                try library.queue(clip.id.uuidString, peer: peer, wire: clip.sealForDelivery(from: me, to: peer))
+            if try library.deliveries.pending(clip.id.uuidString,peer:peer) == nil {
+                try library.deliveries.enqueue(clip.id.uuidString, to: peer, wire: clip.sealForDelivery(from: me, to: peer))
             }
         }
     }
@@ -659,7 +659,7 @@ final class Exchange {
     }
 
     func flushCopies(to peer: Peer, cloud: Cloud?, ids: [String]? = nil) async throws {
-        for id in try ids ?? library.sharedSends(peer) {
+        for id in try ids ?? library.deliveries.sharedSends(peer) {
             try Task.checkCancellation()
             guard transferAllowed() else { return }
             _ = try library.prepareSharedSend(id, from: me, to: peer)
@@ -673,10 +673,10 @@ final class Exchange {
     @discardableResult func flush(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil, only idFilter: String? = nil) async throws -> [String] {
         guard try library.peers().contains(peer) else { throw RelayFailure.unauthorized }
         var routes: [String] = []
-        for id in try idFilter.map({ [try library.deliveryEvent($0, to: peer)] }) ?? library.pendingIDs(peer) {
+        for id in try idFilter.map({ [try library.deliveries.deliveryEvent($0, to: peer)] }) ?? library.deliveries.pendingIDs(peer) {
             guard transferAllowed() else { break }
-            guard let wire = try library.claimPending(id, to: peer) else { continue }
-            defer { library.releasePending(id, to: peer) }
+            guard let wire = try library.deliveries.claimPending(id, to: peer) else { continue }
+            defer { library.deliveries.releasePending(id, to: peer) }
             let state: DeliveryState
             do {
                 try await sendLAN(wire, id: id, to: peer, at: address)
@@ -694,7 +694,7 @@ final class Exchange {
                 }
                 state = .relayed
             }
-            try library.delivered(id, peer: peer, state: state)
+            try library.deliveries.delivered(id, peer: peer, state: state)
             if let route = routes.last { didSend?(route) }
         }
         return routes
@@ -711,14 +711,14 @@ final class Exchange {
         return false
     }
     func flushTerminalReceipts(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil) async throws {
-        for receipt in try library.terminalReceipts(to: peer) {
+        for receipt in try library.deliveries.terminalReceipts(to: peer) {
             guard transferAllowed() else { return }
             do {
                 try await sendLAN(receipt.wire, id: receipt.id, to: peer, at: address, purpose: "terminal-receipt-ack")
             } catch {
                 guard transferAllowed() else { return }
                 if address == nil, await relay(receipt.wire, id: receipt.id, destination: peer) {
-                    try library.removeTerminalReceipt(receipt.id, to: peer)
+                    try library.deliveries.removeTerminalReceipt(receipt.id, to: peer)
                     continue
                 } else {
                     guard transferAllowed() else { return }
@@ -726,16 +726,16 @@ final class Exchange {
                     try await cloud.put(receipt.wire, peer.box, receipt.id)
                 }
             }
-            try library.removeTerminalReceipt(receipt.id, to: peer)
+            try library.deliveries.removeTerminalReceipt(receipt.id, to: peer)
         }
     }
     @discardableResult func flushForwarded(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil) async throws -> [String] {
         guard forwardingAllowed() else { return [] }
         guard try library.peers().contains(peer) else { throw RelayFailure.unauthorized }
         var routes: [String] = []
-        for job in try library.forwards(to: peer) {
+        for job in try library.deliveries.forwards(to: peer) {
             guard transferAllowed() else { break }
-            guard let wire = try library.forward(job.id, origin: job.origin, to: peer) else { continue }
+            guard let wire = try library.deliveries.forward(job.id, origin: job.origin, to: peer) else { continue }
             do {
                 guard let uuid = UUID(uuidString: job.id) else { throw RelayFailure.invalid }
                 let packet = try Envelope.seal(Codec.pack(Forward(id: uuid, wire: wire)), from: me, to: peer, purpose: "relay-delivery")
@@ -747,7 +747,7 @@ final class Exchange {
                 try await cloud.put(wire, peer.box, job.id)
                 routes.append("Cloud")
             }
-            try library.forwarded(job.id, origin: job.origin, to: peer)
+            try library.deliveries.forwarded(job.id, origin: job.origin, to: peer)
             if let route = routes.last { didSend?(route) }
         }
         return routes

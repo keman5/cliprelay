@@ -198,10 +198,10 @@ enum QA {
                     try ex.queue(.text("Newer intervening text"), to: [peer])
                     guard try await ex.flush(to: peer, cloud: nil) == ["LAN"] else { throw RelayFailure.invalid }
                     try ex.queue(clip, to: [peer])
-                    let event = try lib.deliveryEvent(clip.id.uuidString, to: peer)
-                    guard event != clip.id.uuidString, try lib.deliveryStates(clip.id.uuidString)[peer.id] == .pending,
+                    let event = try lib.deliveries.deliveryEvent(clip.id.uuidString, to: peer)
+                    guard event != clip.id.uuidString, try lib.deliveries.deliveryStates(clip.id.uuidString)[peer.id] == .pending,
                           try await ex.flush(to: peer, cloud: nil, only: clip.id.uuidString) == ["LAN"],
-                          try lib.deliveryStates(clip.id.uuidString)[peer.id] == .received else { throw RelayFailure.invalid }
+                          try lib.deliveries.deliveryStates(clip.id.uuidString)[peer.id] == .received else { throw RelayFailure.invalid }
                 } else {
                     try await wait {
                         let rows = try lib.history()
@@ -217,7 +217,7 @@ enum QA {
                 if sender {
                     let clip = Clip.text(queued)
                     try ex.queue(clip)
-                    try await wait { try lib.deliveryStates(clip.id.uuidString)[peer.id] == .received }
+                    try await wait { try lib.deliveries.deliveryStates(clip.id.uuidString)[peer.id] == .received }
                 } else {
                     let client = Exchange(lib, me)
                     guard client.discovered().isEmpty else { throw RelayFailure.invalid }
@@ -273,7 +273,7 @@ enum QA {
             let disconnected=NWEndpoint.hostPort(host:"127.0.0.1",port:1)
             let attachmentID = attachment.id.uuidString
             guard try await ex.flush(to:peer,cloud:cloud,address:disconnected)==["Cloud"],
-                  try Library(lib.root).deliveryStates(attachmentID) == [peer.id: .relayed] else {
+                  try Library(lib.root).deliveries.deliveryStates(attachmentID) == [peer.id: .relayed] else {
                 throw RelayFailure.invalid
             }
             stage = "cloud terminal receipt"
@@ -282,7 +282,7 @@ enum QA {
             repeat {
                 _ = try await ex.pull(cloud)
                 try await ex.flushTerminalReceipts(to: peer, cloud: cloud, address: disconnected)
-                if try lib.deliveryStates(attachmentID) == [peer.id: .received],
+                if try lib.deliveries.deliveryStates(attachmentID) == [peer.id: .received],
                    try lib.page().contains(where: { $0.name == expected && $0.source == peer.name }) { break }
                 try await Task.sleep(nanoseconds:500_000_000)
             } while ContinuousClock.now < receiptDeadline
@@ -290,9 +290,9 @@ enum QA {
             guard let row=try lib.page().first(where:{$0.name==expected && $0.source==peer.name}),
                   try lib.clip(row.id).bytes==Data(repeating:sender ? 66:65,count:Clip.limit) else {throw RelayFailure.invalid}
             stage = "persistent cloud terminal receipt"
-            guard try Library(lib.root).deliveryStates(attachmentID) == [peer.id: .received] else { throw RelayFailure.invalid }
+            guard try Library(lib.root).deliveries.deliveryStates(attachmentID) == [peer.id: .received] else { throw RelayFailure.invalid }
             stage = "cloud return receipt queue cleanup"
-            guard try lib.terminalReceipts(to: peer).isEmpty else { throw RelayFailure.invalid }
+            guard try lib.deliveries.terminalReceipts(to: peer).isEmpty else { throw RelayFailure.invalid }
             stage = "cloud inbox cleanup"
             guard try await cloud.list(me,nil).ids.isEmpty else {throw RelayFailure.invalid}
             let poison = "00000000-0000-0000-0000-000000000000"
@@ -484,6 +484,36 @@ enum QA {
         try writer.saveCopies([valid], source: "QA")
         guard try reader.history().map(\.id) == [valid.id.uuidString] else { throw RelayFailure.storage }
         print("PASS failed copy batch rolls back and the next transaction commits")
+
+        let sender = try Identity(secret: Data(repeating: 21, count: 32), name: "Sender")
+        let first = try Identity(secret: Data(repeating: 22, count: 32), name: "First").peer
+        let second = try Identity(secret: Data(repeating: 23, count: 32), name: "Second").peer
+        try writer.pair(first)
+        try writer.pair(second)
+        let target = Clip.text("Targeted delivery in a batch")
+        let targetID = target.id.uuidString
+        let fixture = try SQLiteConnection(dir.appendingPathComponent("history.sqlite"), readOnly: false)
+        try fixture.run("""
+            CREATE TRIGGER reject_second_delivery BEFORE INSERT ON pending
+            WHEN EXISTS(SELECT 1 FROM pending)
+            BEGIN SELECT RAISE(ABORT, 'test rejection'); END
+            """)
+        do {
+            try writer.save(target, source: "QA", targeted: (sender, [first, second]))
+            throw RelayFailure.invalid
+        } catch RelayFailure.storage {
+            guard try !reader.history().contains(where: { $0.id == targetID }),
+                  try reader.deliveries.deliveryStates(targetID).isEmpty else { throw RelayFailure.invalid }
+        }
+        try fixture.run("DROP TRIGGER reject_second_delivery")
+        try writer.save(target, source: "QA", targeted: (sender, [first, second]))
+        guard try reader.deliveries.deliveryStates(targetID) == [first.id: .pending, second.id: .pending],
+              try writer.deliveries.claimPending(targetID, to: first) != nil,
+              try !writer.deliveries.cancelPendingDelivery(targetID, to: first) else { throw RelayFailure.invalid }
+        writer.deliveries.releasePending(targetID, to: first)
+        guard try writer.deliveries.cancelPendingDelivery(targetID, to: first),
+              try reader.deliveries.deliveryStates(targetID) == [second.id: .pending] else { throw RelayFailure.invalid }
+        print("PASS targeted history and queue roll back together, and an active send cannot be cancelled")
     }
 
     static func testHistoryDuplicates(in dir: URL) throws {
@@ -648,8 +678,8 @@ enum QA {
         let pulled = try await pullClient.pullLAN(from: hub.me.peer)
         let remaining = try await pullClient.pullLAN(from: hub.me.peer)
         guard pulled == 1, remaining == 0, try pullClient.library.page().map(\.id) == [outgoing.id.uuidString],
-              try hub.library.pendingIDs(pullClient.me.peer).isEmpty,
-              try hub.library.sharedSends(pullClient.me.peer).isEmpty else { throw RelayFailure.invalid }
+              try hub.library.deliveries.pendingIDs(pullClient.me.peer).isEmpty,
+              try hub.library.deliveries.sharedSends(pullClient.me.peer).isEmpty else { throw RelayFailure.invalid }
         try hub.library.unpair(pullClient.me.peer)
         try hub.library.delete(outgoing.id.uuidString)
         try hub.library.delete(localOnly.id.uuidString)
@@ -667,48 +697,48 @@ enum QA {
         let id = clip.id.uuidString
         let wire = try Envelope.seal(Codec.pack(clip), from: sender.me, to: destination.me.peer)
         let denied = await (try? sender.sendRelay(wire, id: id, via: disabled.me.peer, at: .hostPort(host: "127.0.0.1", port: 48235)))
-        guard denied == nil, try disabled.library.forwards(to: destination.me.peer).isEmpty else { throw RelayFailure.invalid }
+        guard denied == nil, try disabled.library.deliveries.forwards(to: destination.me.peer).isEmpty else { throw RelayFailure.invalid }
         try await sender.sendRelay(wire, id: id, via: hub.me.peer, at: .hostPort(host: "127.0.0.1", port: 48233))
         print("QA accepted forwarding job")
         let persisted = try Library(hub.library.root)
-        guard try persisted.forwards(to: destination.me.peer).first?.id == id, try persisted.page().isEmpty,
+        guard try persisted.deliveries.forwards(to: destination.me.peer).first?.id == id, try persisted.page().isEmpty,
               try destination.library.page().isEmpty else { throw RelayFailure.invalid }
         guard try await hub.flushForwarded(to: destination.me.peer, cloud: nil, address: .hostPort(host: "127.0.0.1", port: 48234)) == ["LAN"],
               try destination.library.clip(id).bytes == clip.bytes,
-              try persisted.forwards(to: destination.me.peer).isEmpty,
-              try destination.library.terminalReceipts(to: sender.me.peer).isEmpty else { throw RelayFailure.invalid }
+              try persisted.deliveries.forwards(to: destination.me.peer).isEmpty,
+              try destination.library.deliveries.terminalReceipts(to: sender.me.peer).isEmpty else { throw RelayFailure.invalid }
         try sender.library.pair(hub.me.peer, address: "127.0.0.1:48233")
         try sender.library.pair(destination.me.peer)
         let confirmedClip = Clip.text("Terminal receipt through offline LAN origin")
         let confirmedID = confirmedClip.id.uuidString
         try sender.queue(confirmedClip, to: [destination.me.peer])
-        guard let confirmedWire = try sender.library.pending(confirmedID, peer: destination.me.peer) else { throw RelayFailure.invalid }
+        guard let confirmedWire = try sender.library.deliveries.pending(confirmedID, peer: destination.me.peer) else { throw RelayFailure.invalid }
         guard try await sender.flush(to: destination.me.peer, cloud: nil, only: confirmedID) == ["LAN Relay"],
-              try sender.library.deliveryStates(confirmedID) == [destination.me.peer.id: .relayed] else { throw RelayFailure.invalid }
+              try sender.library.deliveries.deliveryStates(confirmedID) == [destination.me.peer.id: .relayed] else { throw RelayFailure.invalid }
         let wrongDigest = TerminalReceipt(id: UUID(), clip: confirmedClip.id, digest: String(repeating: "0", count: 64))
         let wrongPeer = TerminalReceipt(id: UUID(), clip: confirmedClip.id, digest: Codec.hash(confirmedWire))
-        guard try !sender.library.acceptTerminalReceipt(wrongDigest, from: destination.me.peer),
-              try !sender.library.acceptTerminalReceipt(wrongPeer, from: hub.me.peer),
-              try sender.library.deliveryStates(confirmedID) == [destination.me.peer.id: .relayed],
+        guard try !sender.library.deliveries.acceptTerminalReceipt(wrongDigest, from: destination.me.peer),
+              try !sender.library.deliveries.acceptTerminalReceipt(wrongPeer, from: hub.me.peer),
+              try sender.library.deliveries.deliveryStates(confirmedID) == [destination.me.peer.id: .relayed],
               try await hub.flushForwarded(to: destination.me.peer, cloud: nil,
                                           address: .hostPort(host: "127.0.0.1", port: 48234)) == ["LAN"] else { throw RelayFailure.invalid }
         let resumed = Exchange(try Library(destination.library.root), destination.me)
-        guard let savedReceipt = try resumed.library.terminalReceipts(to: sender.me.peer).first,
-              try sender.library.deliveryStates(confirmedID) == [destination.me.peer.id: .relayed] else { throw RelayFailure.invalid }
+        guard let savedReceipt = try resumed.library.deliveries.terminalReceipts(to: sender.me.peer).first,
+              try sender.library.deliveries.deliveryStates(confirmedID) == [destination.me.peer.id: .relayed] else { throw RelayFailure.invalid }
         let originAddress = NWEndpoint.hostPort(host: "127.0.0.1", port: 48236)
         let failed: Void? = try? await resumed.flushTerminalReceipts(to: sender.me.peer, cloud: nil, address: originAddress)
-        guard failed == nil, try resumed.library.terminalReceipts(to: sender.me.peer).count == 1 else { throw RelayFailure.invalid }
+        guard failed == nil, try resumed.library.deliveries.terminalReceipts(to: sender.me.peer).count == 1 else { throw RelayFailure.invalid }
         try resumed.library.setLANAddress("127.0.0.1:48233", peer: hub.me.peer)
         try await resumed.flushTerminalReceipts(to: sender.me.peer, cloud: nil)
-        guard try resumed.library.terminalReceipts(to: sender.me.peer).isEmpty,
-              try persisted.forwards(to: sender.me.peer).map(\.id) == [savedReceipt.id],
-              try sender.library.deliveryStates(confirmedID) == [destination.me.peer.id: .relayed] else { throw RelayFailure.invalid }
+        guard try resumed.library.deliveries.terminalReceipts(to: sender.me.peer).isEmpty,
+              try persisted.deliveries.forwards(to: sender.me.peer).map(\.id) == [savedReceipt.id],
+              try sender.library.deliveries.deliveryStates(confirmedID) == [destination.me.peer.id: .relayed] else { throw RelayFailure.invalid }
         try sender.start(port: 48236)
         for replay in [false, true] {
             if replay { try await resumed.sendRelay(savedReceipt.wire, id: savedReceipt.id, via: hub.me.peer, at: lanAddress) }
             guard try await hub.flushForwarded(to: sender.me.peer, cloud: nil, address: originAddress) == ["LAN"],
-                  try Library(sender.library.root).deliveryStates(confirmedID) == [destination.me.peer.id: .received],
-                  try persisted.forwards(to: sender.me.peer).isEmpty else { throw RelayFailure.invalid }
+                  try Library(sender.library.root).deliveries.deliveryStates(confirmedID) == [destination.me.peer.id: .received],
+                  try persisted.deliveries.forwards(to: sender.me.peer).isEmpty else { throw RelayFailure.invalid }
         }
         print("QA delivered through hub")
         try sender.library.unpair(destination.me.peer)
@@ -729,7 +759,7 @@ enum QA {
         try disabled.library.pair(sender.me.peer, address: "127.0.0.1:48236")
         try sender.queue(targeted, to: [destination.me.peer])
         let targetedID = targeted.id.uuidString
-        guard try sender.library.deliveryStates(targetedID) == [destination.me.peer.id: .pending],
+        guard try sender.library.deliveries.deliveryStates(targetedID) == [destination.me.peer.id: .pending],
               try await disabled.pullLAN(from: sender.me.peer) == 0 else {
             throw RelayFailure.invalid
         }
@@ -739,11 +769,11 @@ enum QA {
         let offlineClip = Clip.text("Offline device cancellation")
         let offlineID = offlineClip.id.uuidString
         try sender.queue(offlineClip, to: [offline.me.peer])
-        guard try sender.library.cancelPendingDelivery(offlineID, to: offline.me.peer),
-              try Library(sender.library.root).deliveryStates(offlineID).isEmpty,
+        guard try sender.library.deliveries.cancelPendingDelivery(offlineID, to: offline.me.peer),
+              try Library(sender.library.root).deliveries.deliveryStates(offlineID).isEmpty,
               try await sender.flush(to: destination.me.peer, cloud: nil,
                                      address: .hostPort(host: "127.0.0.1", port: 48234), only: targetedID) == ["LAN"],
-              try sender.library.deliveryStates(targetedID) == [destination.me.peer.id: .received],
+              try sender.library.deliveries.deliveryStates(targetedID) == [destination.me.peer.id: .received],
               try destination.library.clip(targetedID).text == targeted.text,
               (try? disabled.library.clip(targetedID)) == nil,
               !((try destination.library.hubHistory()).contains { $0.id == targeted.id }) else { throw RelayFailure.invalid }
@@ -818,7 +848,7 @@ enum QA {
         try phone.start()
         func waitForDelivery(_ clip: Clip) async throws {
             let deadline = ContinuousClock.now + .seconds(5)
-            while try mac.library.deliveryStates(clip.id.uuidString)[phone.me.peer.id] != .received {
+            while try mac.library.deliveries.deliveryStates(clip.id.uuidString)[phone.me.peer.id] != .received {
                 guard ContinuousClock.now < deadline else { throw RelayFailure.unavailable }
                 try await Task.sleep(for: .milliseconds(25))
             }

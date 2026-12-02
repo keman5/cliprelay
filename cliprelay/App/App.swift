@@ -526,20 +526,20 @@ import Network
     }
     #endif
     func deliveryStates(for id: String) -> [String: DeliveryState] {
-        (try? library?.deliveryStates(id)) ?? [:]
+        (try? library?.deliveries.deliveryStates(id)) ?? [:]
     }
 
     func cancelDelivery(_ id: String, to peer: Peer) {
         #if os(macOS)
         let target = "history.delivery.\(id).\(peer.id)"
         var cancelled = false
-        if macOperation(at: target, { cancelled = try library?.cancelPendingDelivery(id, to: peer) ?? false }),
+        if macOperation(at: target, { cancelled = try library?.deliveries.cancelPendingDelivery(id, to: peer) ?? false }),
            !cancelled {
             showMacFeedback(ClipRelayPreferences.localized("此发送已开始或已完成"), at: target)
         }
         #else
         var cancelled = false
-        operation { cancelled = try library?.cancelPendingDelivery(id, to: peer) ?? false }
+        operation { cancelled = try library?.deliveries.cancelPendingDelivery(id, to: peer) ?? false }
         if !cancelled && notice.isEmpty { notice = ClipRelayPreferences.localized("此发送已开始或已完成") }
         #endif
     }
