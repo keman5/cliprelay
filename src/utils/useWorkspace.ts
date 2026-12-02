@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AuthMode, AuthRequest, SessionData, UserAccount, WorkspaceRevision, WorkspaceUpdate } from '../../shared/clipnote';
+import type { AuthMode, SessionData, UserAccount, WorkspaceUpdate } from '../../shared/clipnote';
 import { api } from './api';
 
 export function useWorkspace() {
@@ -11,7 +11,7 @@ export function useWorkspace() {
 
   useEffect(() => {
     let active = true;
-    api<SessionData | null>('/session').then((data) => {
+    api('session').then((data) => {
       if (active) setSession(data);
     }).catch((error) => {
       if (active) setNetworkError(error.message);
@@ -25,9 +25,7 @@ export function useWorkspace() {
     if (busy.current || loading) return { ok: false, error: '正在连接，请稍后再试' };
     busy.current = true;
     try {
-      const data = await api<SessionData>('/' + mode, {
-        method: 'POST', body: JSON.stringify({ username, password, remember } satisfies AuthRequest),
-      });
+      const data = await api(mode, { username, password, remember });
       setSession(data);
       setNetworkError(null);
       return { ok: true };
@@ -42,7 +40,7 @@ export function useWorkspace() {
     if (busy.current) return false;
     busy.current = true;
     try {
-      await api('/logout', { method: 'POST' });
+      await api('logout');
       setSession(null);
       return true;
     } catch (error) {
@@ -66,9 +64,7 @@ export function useWorkspace() {
     setSaving(true);
     try {
       const update = { ...account, revision: session.revision } satisfies WorkspaceUpdate;
-      const { revision } = await api<WorkspaceRevision>('/workspace', {
-        method: 'PUT', body: JSON.stringify(update),
-      });
+      const { revision } = await api('workspace', update);
       setSession({ ...session, account, revision });
       setNetworkError(null);
       return { result, saved: true };

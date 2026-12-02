@@ -56,6 +56,23 @@ export interface SessionData {
 export type WorkspaceUpdate = Pick<UserAccount, 'categories' | 'items'> & { revision: number };
 export type WorkspaceRevision = Pick<WorkspaceUpdate, 'revision'>;
 
+export interface ClipNoteApi {
+  session: { response: SessionData | null };
+  login: { body: AuthRequest; response: SessionData };
+  register: { body: AuthRequest; response: SessionData };
+  logout: { response: { ok: true } };
+  workspace: { body: WorkspaceUpdate; response: WorkspaceRevision };
+}
+
+export const CLIPNOTE_API_PREFIX = '/api';
+export const CLIPNOTE_ROUTES = {
+  session: { method: 'GET', path: CLIPNOTE_API_PREFIX + '/session' },
+  login: { method: 'POST', path: CLIPNOTE_API_PREFIX + '/login' },
+  register: { method: 'POST', path: CLIPNOTE_API_PREFIX + '/register' },
+  logout: { method: 'POST', path: CLIPNOTE_API_PREFIX + '/logout' },
+  workspace: { method: 'PUT', path: CLIPNOTE_API_PREFIX + '/workspace' },
+} as const satisfies Record<keyof ClipNoteApi, { method: string; path: string }>;
+
 export function normalizeUsername(username: string): string {
   return username.trim().toLowerCase();
 }
