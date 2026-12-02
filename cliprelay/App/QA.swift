@@ -845,14 +845,20 @@ enum QA {
         model.transfer = exchange
         model.startMacListener(port: occupiedPort)
         for _ in 0..<100 where model.listenerIssue == nil { try await Task.sleep(for: .milliseconds(30)) }
-        guard model.listenerIssue != nil, !model.ready else { throw RelayFailure.invalid }
+        guard model.listenerIssue != nil, !model.ready else {
+            print("FAIL listener recovery fixture did not observe the occupied-port error")
+            throw RelayFailure.invalid
+        }
         let clip = Clip.text("Available offline")
         try model.save([clip])
         model.reload()
         guard model.macHistoryRows.first?.id == clip.id.uuidString else { throw RelayFailure.invalid }
-        model.startMacListener()
+        model.startMacListener(port: 48243)
         for _ in 0..<100 where !model.ready { try await Task.sleep(for: .milliseconds(30)) }
-        guard model.ready, model.listenerIssue == nil else { throw RelayFailure.invalid }
+        guard model.ready, model.listenerIssue == nil else {
+            print("FAIL listener recovery fixture did not reach the ready state after retry")
+            throw RelayFailure.invalid
+        }
         print("PASS listener failure preserves local history and retry restores listening")
     }
 
@@ -1239,11 +1245,15 @@ enum QA {
             Task { [weak mac] in try await mac?.flushCopies(to: phone.me.peer, cloud: nil) }
         }
         mac.startBrowsing()
-        try phone.start()
+        try phone.start(port: 48242)
         func waitForDelivery(_ clip: Clip) async throws {
             let deadline = ContinuousClock.now + .seconds(5)
             while try mac.library.deliveries.deliveryStates(clip.id.uuidString)[phone.me.peer.id] != .received {
-                guard ContinuousClock.now < deadline else { throw RelayFailure.unavailable }
+                guard ContinuousClock.now < deadline else {
+                    let discovered = mac.discovered().contains(phone.me.peer.service)
+                    print("FAIL foreground discovery fixture · \(clip.name) · service visible: \(discovered)")
+                    throw RelayFailure.unavailable
+                }
                 try await Task.sleep(for: .milliseconds(25))
             }
         }
