@@ -20,16 +20,10 @@ enum MacViewCheck {
         let model = Model()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        try QA.testHistoryDuplicates(in: root.appendingPathComponent("duplicates"))
+        try QA.testStorage(in: root.appendingPathComponent("storage"))
         try QA.testCloudConfiguration()
         try QA.testSyncSchedule()
         try QA.testAppearancePreferences()
-        try QA.testOldLibraryMigration(in: root.appendingPathComponent("original-library"))
-        try QA.testLibraryRollback(in: root.appendingPathComponent("rollback"))
-        try QA.testExpiryCleanup(in: root.appendingPathComponent("expiry-cleanup"))
-        try QA.testHistoryCapacity(in: root.appendingPathComponent("capacity"))
-        try QA.testPhraseStore(in: root.appendingPathComponent("phrases"))
-        try QA.testSourceDevices(in: root.appendingPathComponent("source-devices"))
         guard SourceDevice.allCases.allSatisfy({
             NSImage(systemSymbolName: $0.symbol, accessibilityDescription: $0.title) != nil
         }) else { throw RelayFailure.invalid }

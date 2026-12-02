@@ -44,6 +44,7 @@
 scripts/build.sh
 node cliprelay/scripts/verify.mjs
 node cliprelay/scripts/verify-cloud.mjs
+scripts/build.sh --storage-qa
 cliprelay/build.sh --mac-view-qa
 cliprelay/build.sh --history-ui-qa
 ```
@@ -51,6 +52,8 @@ cliprelay/build.sh --history-ui-qa
 `node cliprelay/scripts/verify-cloud.mjs --local` 会启动本地中继，使用临时 R2 和随机令牌运行同一组检查。CI 使用这个入口。
 
 构建脚本默认更新构建号、验证签名并替换本机 `/Applications/ClipRelay.app`。需要同时安装到专用模拟器 `ClipRelay-QA` 时，运行 `scripts/build.sh --simulator`。可用 `CLIPRELAY_SIM` 指定已有的模拟器。传输测试使用临时密钥、专用数据库和合成内容。自动测试会输出本次直连使用 Bonjour 还是模拟器回环。
+
+`scripts/build.sh --storage-qa` 使用临时数据运行加密备份、迁移、分页和事务回滚检查。这个入口使用临时签名，适用于没有开发证书的 CI。
 
 同一用户在这台 Mac 上发起的原生构建、测试和归档会依次运行，避免同时改写生成的 Xcode 工程、模拟器安装或本机应用。
 构建前会清理所选构建目录下的 Go 缓存。显式设置 `GOCACHE` 时，脚本清理该路径。

@@ -4,6 +4,14 @@ import SwiftUI
 @main struct Entry {
     @MainActor static func main() {
         #if os(macOS) && DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--storage-qa") {
+            let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("cliprelay-storage-" + UUID().uuidString)
+            var status: Int32 = 0
+            do { try QA.testStorage(in: scratch) }
+            catch { print("FAIL storage check · \(error)"); status = 1 }
+            try? FileManager.default.removeItem(at: scratch)
+            exit(status)
+        }
         if ProcessInfo.processInfo.arguments.contains("--network-qa") {
             let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("cliprelay-network-" + UUID().uuidString)
             Task {

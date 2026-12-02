@@ -5,6 +5,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/build.sh [--mac-only | --simulator | --device <UDID>]
        scripts/build.sh --app-store <ios|macos>
+       scripts/build.sh --storage-qa
 
 The default builds ClipRelay and replaces /Applications/ClipRelay.app.
 --simulator also builds and installs ClipRelay on the QA simulator.
@@ -37,7 +38,7 @@ case "$mode" in
     fi
     device=$2
     ;;
-  ''|--mac-only|--simulator|--prepare|--mac-view-qa|--keyboard-setup-qa|--history-ui-qa|--safari-link-qa)
+  ''|--mac-only|--simulator|--prepare|--storage-qa|--mac-view-qa|--keyboard-setup-qa|--history-ui-qa|--safari-link-qa)
     ;;
   *)
     usage >&2
@@ -175,6 +176,10 @@ if [[ "${1:-}" == --history-ui-qa || "${1:-}" == --safari-link-qa ]]; then
     SYMROOT="$build_root/ios/Build/Products" OBJROOT="$build_root/ios/Build/Intermediates.noindex" \
     CURRENT_PROJECT_VERSION="$build_number" -parallel-testing-enabled NO "$@" test
   exit
+fi
+if [[ "$mode" == --storage-qa ]]; then
+  build_target storage-qa ClipRelayMac 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+  exec "$build_root/storage-qa/Build/Products/Debug/ClipRelay.app/Contents/MacOS/ClipRelay" --storage-qa
 fi
 build_target mac ClipRelayMac 'platform=macOS' CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='Apple Development'
 app="$build_root/mac/Build/Products/Debug/ClipRelay.app"

@@ -1,4 +1,4 @@
-name: ClipRelay dependency checks
+name: ClipRelay native checks
 
 on:
   push:
@@ -13,3 +13,5 @@ jobs:
         with:
           node-version: '26'
       - run: node cliprelay/scripts/check-boundaries.mjs
+      - run: brew install xcodegen
+      - run: scripts/build.sh --storage-qa

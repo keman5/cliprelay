@@ -34,19 +34,14 @@ enum QA {
             #endif
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
             let me=try Identity(secret:Curve25519.KeyAgreement.PrivateKey().rawRepresentation,name:sender ? "QA Mac":"QA iPhone")
-            try ClipArchive.selfCheck(in: dir.appendingPathComponent("archive-tests"))
+            try testStorage(in: dir.appendingPathComponent("storage"))
             #if os(iOS)
             try testAppGroup()
             #endif
             try testCloudConfiguration()
             try testSyncSchedule()
-            try testOldLibraryMigration(in: dir.appendingPathComponent("original-library"))
-            try testLibraryRollback(in: dir.appendingPathComponent("rollback"))
-            try testExpiryCleanup(in: dir.appendingPathComponent("expiry-cleanup"))
-            try testSourceDevices(in: dir.appendingPathComponent("source-devices"))
             try await testAttachmentReads(in: dir.appendingPathComponent("attachment-reads"))
             let lib=try Library(dir.appendingPathComponent("vault"))
-            try testPages(in: dir.appendingPathComponent("page-tests"))
             let backup = dir.appendingPathComponent("phone.clipnote")
             let backupPass = "fixture " + "archive"
             #if os(iOS)
@@ -471,6 +466,19 @@ enum QA {
     }
     #endif
 
+    static func testStorage(in dir: URL) throws {
+        try ClipArchive.selfCheck(in: dir.appendingPathComponent("archive"))
+        print("PASS encrypted archives restore and replay, reject damage, and decode the legacy format")
+        try testOldLibraryMigration(in: dir.appendingPathComponent("original-library"))
+        try testHistoryDuplicates(in: dir.appendingPathComponent("duplicates"))
+        try testLibraryRollback(in: dir.appendingPathComponent("rollback"))
+        try testExpiryCleanup(in: dir.appendingPathComponent("expiry-cleanup"))
+        try testHistoryCapacity(in: dir.appendingPathComponent("capacity"))
+        try testPhraseStore(in: dir.appendingPathComponent("phrases"))
+        try testSourceDevices(in: dir.appendingPathComponent("source-devices"))
+        try testPages(in: dir.appendingPathComponent("pages"))
+    }
+
     private static func testPages(in dir: URL) throws {
         let library = try Library(dir)
         let pinned = Clip.text("keep")
@@ -509,7 +517,6 @@ enum QA {
               resized.count == 30, resized.index == 0, resized.rows.count == 30,
               !resized.rows.contains(where: { $0.id == pinned.id.uuidString }) else { throw RelayFailure.invalid }
         print("PASS keyboard history snapshot and external deletion clamp the cached last page")
-        try testHistoryDuplicates(in: dir.appendingPathComponent("duplicates"))
     }
 
     #if os(iOS)
@@ -588,7 +595,7 @@ enum QA {
         print("PASS stored appearance values and regional language matching")
     }
 
-    static func testSourceDevices(in dir: URL) throws {
+    private static func testSourceDevices(in dir: URL) throws {
         guard SourceDevice.macModel("Mac16,10", hasInternalBattery: false) == .macMini,
               SourceDevice.macModel("Mac16,8", hasInternalBattery: true) == .macBook,
               SourceDevice.mobileModel("iPad17,4") == .iPad, SourceDevice.mobileModel("iPhone18,3") == .iPhone,
@@ -628,7 +635,7 @@ enum QA {
         print("PASS source device persistence and removal of inferred legacy metadata")
     }
 
-    static func testOldLibraryMigration(in dir: URL) throws {
+    private static func testOldLibraryMigration(in dir: URL) throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let old = Clip.text("Pinned text from the original database")
         do {
@@ -652,7 +659,7 @@ enum QA {
         print("PASS original database migrates clip and phrase once without assigning an unrecorded source")
     }
 
-    static func testExpiryCleanup(in dir: URL) throws {
+    private static func testExpiryCleanup(in dir: URL) throws {
         let library = try Library(dir)
         let hub = try Identity(secret: Data(repeating: 25, count: 32), name: "History hub").peer
         try library.devices.pair(hub)
@@ -687,7 +694,7 @@ enum QA {
         print("PASS expiry cleanup rolls back history, pending jobs, and hub cache together before a successful retry")
     }
 
-    static func testLibraryRollback(in dir: URL) throws {
+    private static func testLibraryRollback(in dir: URL) throws {
         let writer = try Library(dir)
         let reader = try Library(dir)
         let valid = Clip.text("Valid copy in a batch")
@@ -759,7 +766,7 @@ enum QA {
         print("PASS directory changes and job pruning commit or roll back together")
     }
 
-    static func testHistoryCapacity(in dir: URL) throws {
+    private static func testHistoryCapacity(in dir: URL) throws {
         let library = try Library(dir)
         let hub = try Identity(secret: Data(repeating: 63, count: 32), name: "Capacity hub").peer
         try library.devices.pair(hub)
@@ -802,7 +809,7 @@ enum QA {
         print("PASS history capacity protects pinned, queued, and cached clips and rolls back oversized archives")
     }
 
-    static func testPhraseStore(in dir: URL) throws {
+    private static func testPhraseStore(in dir: URL) throws {
         let writer = try Library(dir)
         let reader = try Library(dir)
         let fixture = try SQLiteConnection(dir.appendingPathComponent(Library.databaseFilename), readOnly: false)
@@ -832,7 +839,7 @@ enum QA {
         print("PASS phrase page snapshots, capacity, editing, ordering and archive replay")
     }
 
-    static func testHistoryDuplicates(in dir: URL) throws {
+    private static func testHistoryDuplicates(in dir: URL) throws {
         let library = try Library(dir)
         let device = try Identity(secret: Data(repeating: 42, count: 32), name: "Mac")
         var original = Clip.text("Same content")
