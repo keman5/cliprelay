@@ -28,11 +28,11 @@ struct HubHistoryStore {
 
     func publishedClip(_ id: UUID) throws -> Clip {
         let clip = try database.query("""
-            SELECT \(StoredClip.columns) FROM clips WHERE id=? AND \(StoredClip.unexpired)
+            SELECT \(StoredClip.columns) FROM clips WHERE id=? AND \(StoredClip.unexpired())
             AND id NOT IN (SELECT id FROM private_clips)
             AND NOT EXISTS (
                 SELECT 1 FROM clips AS duplicate WHERE duplicate.content_key=clips.content_key
-                AND duplicate.burn=1 AND (duplicate.expires IS NULL OR duplicate.expires > unixepoch())
+                AND duplicate.burn=1 AND \(StoredClip.unexpired("duplicate.expires"))
             )
             """, [.text(id.uuidString)], StoredClip.decode).first
         guard let clip else { throw RelayFailure.unavailable }

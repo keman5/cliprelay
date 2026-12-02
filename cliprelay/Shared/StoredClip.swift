@@ -14,10 +14,12 @@ enum StoredClip {
     }
 
     static let columns = "data,source_device"
-    static let unexpired = "(expires IS NULL OR expires > unixepoch())"
+    static func unexpired(_ expiryColumn: String = "expires") -> String {
+        "(\(expiryColumn) IS NULL OR \(expiryColumn) > unixepoch())"
+    }
 
     static func read(_ id: String, from database: SQLiteConnection) throws -> Clip? {
-        try database.query("SELECT \(columns) FROM clips WHERE id=? AND \(unexpired)",
+        try database.query("SELECT \(columns) FROM clips WHERE id=? AND \(unexpired())",
                            [.text(id)], decode).first
     }
 
@@ -54,7 +56,7 @@ enum StoredClip {
 
     static func latestLocalCopy(key: String, in database: SQLiteConnection) throws -> Clip? {
         try database.query("""
-            SELECT data FROM clips WHERE content_key=? AND \(unexpired)
+            SELECT data FROM clips WHERE content_key=? AND \(unexpired())
             AND received=0 AND id NOT IN (SELECT id FROM hub_history)
             ORDER BY captured DESC, rowid DESC LIMIT 1
             """, [.text(key)], decodePayload).first

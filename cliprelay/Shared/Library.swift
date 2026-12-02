@@ -233,7 +233,7 @@ final class Library {
     func useClip(_ id: String, _ use: (Clip) throws -> Void) throws {
         try database.write {
             let clip = try self.clip(id)
-            let burn = try database.query("SELECT MAX(burn) FROM clips WHERE content_key=(SELECT content_key FROM clips WHERE id=?) AND (expires IS NULL OR expires > unixepoch())", [.text(id)]) {
+            let burn = try database.query("SELECT MAX(burn) FROM clips WHERE content_key=(SELECT content_key FROM clips WHERE id=?) AND \(StoredClip.unexpired())", [.text(id)]) {
                 sqlite3_column_int($0, 0) != 0
             }.first ?? false
             try use(clip)
@@ -261,23 +261,18 @@ final class Library {
                 [.text(expiry), .text(seconds.map { String($0) } ?? ""), .text(id)])
     }
 
-    @discardableResult func purgeExpired() throws -> Bool {
+    func purgeExpired() throws {
         let hours = ClipRelayPreferences.historyRetentionHours
         let now = Date.now.timeIntervalSince1970
         let cutoff = now - Double(hours) * 3_600
         let condition = "expires <= CAST(? AS REAL)" + (hours > 0 ? " OR (pinned=0 AND captured <= CAST(? AS REAL))" : "")
         let args: [Value] = [.text(String(now))] + (hours > 0 ? [.text(String(cutoff))] : [])
-        database.lock(); defer { database.unlock() }
-        let ids = try database.query("SELECT id FROM clips WHERE " + condition, args) { SQLiteColumn.text($0, 0) }
-        guard !ids.isEmpty else { return false }
+        // Avoid taking the SQLite write lock during history reads when nothing has expired.
+        guard try !database.query("SELECT 1 FROM clips WHERE " + condition + " LIMIT 1", args, { _ in () }).isEmpty else { return }
         try database.write {
-            for id in ids {
-                let stillExpired = try database.query("SELECT 1 FROM clips WHERE id=? AND (" + condition + ")",
-                                             [.text(id)] + args) { _ in true }.first ?? false
-                if stillExpired { try removeClip(id) }
-            }
+            let ids = try database.query("SELECT id FROM clips WHERE " + condition, args) { SQLiteColumn.text($0, 0) }
+            for id in ids { try removeClip(id) }
         }
-        return true
     }
 
     func clearHistory() throws {
@@ -297,7 +292,7 @@ final class Library {
             UPDATE clips SET pinned=1-(SELECT history_pinned FROM clipboard_history
                 WHERE content_key=(SELECT content_key FROM clips WHERE id=?))
             WHERE content_key=(SELECT content_key FROM clips WHERE id=?)
-            AND (expires IS NULL OR expires > unixepoch())
+            AND \(StoredClip.unexpired())
             """, [.text(id), .text(id)])
     }
 

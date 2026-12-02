@@ -42,6 +42,7 @@ enum QA {
             try testSyncSchedule()
             try testOldLibraryMigration(in: dir.appendingPathComponent("original-library"))
             try testLibraryRollback(in: dir.appendingPathComponent("rollback"))
+            try testExpiryCleanup(in: dir.appendingPathComponent("expiry-cleanup"))
             try testSourceDevices(in: dir.appendingPathComponent("source-devices"))
             try await testAttachmentReads(in: dir.appendingPathComponent("attachment-reads"))
             let lib=try Library(dir.appendingPathComponent("vault"))
@@ -649,6 +650,41 @@ enum QA {
                   try library.phrases.list().map(\.text) == [old.name] else { throw RelayFailure.invalid }
         }
         print("PASS original database migrates clip and phrase once without assigning an unrecorded source")
+    }
+
+    static func testExpiryCleanup(in dir: URL) throws {
+        let library = try Library(dir)
+        let hub = try Identity(secret: Data(repeating: 25, count: 32), name: "History hub").peer
+        try library.devices.pair(hub)
+        let pending = Clip.text("Expired queued copy")
+        let cached = Clip.text("Expired cached copy")
+        let future = Clip.text("Unexpired copy")
+        try library.save(pending, source: "QA", sendToPeers: true)
+        try library.cacheHubClip(cached, entry: HubHistoryEntry(id: cached.id, pinned: true, expires: .distantPast), from: hub)
+        try library.save(future, source: "QA")
+        try library.setExpiry(pending.id.uuidString, after: 0, now: .distantPast)
+        let fixture = try SQLiteConnection(library.databaseURL, readOnly: false)
+        try fixture.run("""
+            CREATE TRIGGER reject_expiry_cleanup BEFORE DELETE ON share_send
+            BEGIN SELECT RAISE(ABORT, 'test rejection'); END
+            """)
+        func cachedIDs() throws -> [String] {
+            try fixture.query("SELECT id FROM hub_history") { SQLiteColumn.text($0, 0) }
+        }
+        let stored = Set([pending.id, cached.id, future.id].map(\.uuidString))
+        do {
+            try library.purgeExpired()
+            throw RelayFailure.invalid
+        } catch RelayFailure.storage {
+            guard try library.existingHistoryIDs() == stored,
+                  try cachedIDs() == [cached.id.uuidString],
+                  try library.deliveries.sharedSends(hub) == [pending.id.uuidString] else { throw RelayFailure.invalid }
+        }
+        try fixture.run("DROP TRIGGER reject_expiry_cleanup")
+        try library.purgeExpired()
+        guard try library.existingHistoryIDs() == [future.id.uuidString], try cachedIDs().isEmpty,
+              try library.deliveries.sharedSends(hub).isEmpty else { throw RelayFailure.invalid }
+        print("PASS expiry cleanup rolls back history, pending jobs, and hub cache together before a successful retry")
     }
 
     static func testLibraryRollback(in dir: URL) throws {
