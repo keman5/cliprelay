@@ -110,8 +110,7 @@ final class Library {
             CREATE TABLE IF NOT EXISTS directory_state(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT NOT NULL);
             """, nil, nil, nil) == SQLITE_OK else { throw RelayFailure.storage }
         if try schemaVersion() < 9 {
-            try run("BEGIN IMMEDIATE")
-            do {
+            try withWriteTransaction {
                 if try schemaVersion() == 0 {
                     let old = try query("SELECT id FROM clips WHERE pinned=1 AND kind IN ('Text','Rich text') AND length(data)<65536 ORDER BY rowid DESC LIMIT 1000") { self.string($0,0) }
                     for id in old.reversed() {
@@ -235,11 +234,24 @@ final class Library {
                     }
                     try run("PRAGMA user_version=9")
                 }
-                try run("COMMIT")
-            } catch { try? run("ROLLBACK"); throw error }
+            }
         }
     }
     deinit { sqlite3_close(db) }
+
+    private func withWriteTransaction<T>(_ body: () throws -> T) throws -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        try run("BEGIN IMMEDIATE")
+        do {
+            let result = try body()
+            try run("COMMIT")
+            return result
+        } catch {
+            try? run("ROLLBACK")
+            throw error
+        }
+    }
 
     private func schemaVersion() throws -> Int32 {
         try query("PRAGMA user_version") { sqlite3_column_int($0, 0) }.first ?? 0
@@ -336,9 +348,7 @@ final class Library {
     func save(_ clip: Clip, source: String, sendToPeers: Bool = false, received: Bool = false,
               privateToDevice: Bool = false, targeted: (sender: Identity, peers: [Peer])? = nil,
               terminalReceipt: (receipt: TerminalReceipt, peer: Peer, wire: Data)? = nil) throws {
-        lock.lock(); defer {lock.unlock()}
-        try run("BEGIN IMMEDIATE")
-        do {
+        try withWriteTransaction {
             try clip.validate()
             let id = clip.id.uuidString
             let stored = try query("SELECT data FROM clips WHERE id=?", [.text(id)], {self.blob($0,0)}).first
@@ -396,15 +406,12 @@ final class Library {
                         [.text(receipt.id.uuidString), .text(peer.id), .text(receipt.digest), .bytes(wire)])
             }
             try prune(protecting: [id])
-            try run("COMMIT")
-        } catch {try? run("ROLLBACK"); throw error}
+        }
     }
 
     @discardableResult
     func saveCopies(_ clips: [Clip], source: String, sendToPeers: Bool = false, privateToDevice: Bool = false) throws -> Set<String> {
-        lock.lock(); defer { lock.unlock() }
-        try run("BEGIN IMMEDIATE")
-        do {
+        return try withWriteTransaction {
             let shouldQueue = try sendToPeers && !query("SELECT 1 FROM effective_peers LIMIT 1") { _ in true }.isEmpty
             var saved: Set<String> = []
             for clip in clips {
@@ -449,9 +456,8 @@ final class Library {
                 saved.insert(id)
             }
             try prune(protecting: saved)
-            try run("COMMIT")
             return saved
-        } catch { try? run("ROLLBACK"); throw error }
+        }
     }
 
     func markRecent(_ id: String) throws {
@@ -561,9 +567,7 @@ final class Library {
     }
 
     func cacheHubClip(_ clip: Clip, entry: HubHistoryEntry, from hub: Peer) throws {
-        lock.lock(); defer { lock.unlock() }
-        try run("BEGIN IMMEDIATE")
-        do {
+        try withWriteTransaction {
             guard try directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
             let id = clip.id.uuidString
             if try query("SELECT 1 FROM clips WHERE id=?", [.text(id)], { _ in true }).isEmpty {
@@ -572,14 +576,11 @@ final class Library {
                 try run("INSERT INTO hub_history VALUES(?,?,0)", [.text(hub.id), .text(id)])
                 try updateHubMetadata(entry)
             }
-            try run("COMMIT")
-        } catch { try? run("ROLLBACK"); throw error }
+        }
     }
 
     func applyHubHistory(_ history: [HubHistoryEntry], from hub: Peer) throws {
-        lock.lock(); defer { lock.unlock() }
-        try run("BEGIN IMMEDIATE")
-        do {
+        try withWriteTransaction {
             guard try directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
             let positions = try query("SELECT id,position FROM hub_history WHERE hub=?", [.text(hub.id)]) {
                 (self.string($0, 0), sqlite3_column_int64($0, 1))
@@ -598,8 +599,7 @@ final class Library {
                 }
                 try updateHubMetadata(entry)
             }
-            try run("COMMIT")
-        } catch { try? run("ROLLBACK"); throw error }
+        }
     }
 
     private func updateHubMetadata(_ entry: HubHistoryEntry) throws {
@@ -670,9 +670,7 @@ final class Library {
         }
     }
     func importArchive(_ records: [(clip: Clip, source: String, pinned: Bool)], phrases: [SavedPhrase] = [], sendToPeers: Bool = false) throws -> Int {
-        lock.lock(); defer { lock.unlock() }
-        try run("BEGIN IMMEDIATE")
-        do {
+        return try withWriteTransaction {
             if sendToPeers, try peers().isEmpty { throw RelayFailure.unauthorized }
             var added = 0
             for p in phrases {
@@ -696,11 +694,7 @@ final class Library {
             }
             let size = try query("SELECT COALESCE(SUM(length(data)),0) FROM clips") { sqlite3_column_int64($0, 0) }.first ?? 0
             guard size <= 160_000_000 else { throw RelayFailure.storage }
-            try run("COMMIT")
             return added
-        } catch {
-            try? run("ROLLBACK")
-            throw error
         }
     }
     func sharedSends(_ peer: Peer) throws -> [String] {
@@ -710,20 +704,16 @@ final class Library {
         try run("DELETE FROM share_send WHERE id=? AND peer=?", [.text(id), .text(peer.id)])
     }
     func prepareSharedSend(_ id: String, from me: Identity, to peer: Peer, maxBytes: Int = .max) throws -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        try run("BEGIN IMMEDIATE")
-        do {
+        return try withWriteTransaction {
             let size = try query("SELECT length(data) FROM clips JOIN share_send USING(id) WHERE id=? AND peer=?",
                                  [.text(id), .text(peer.id)]) { sqlite3_column_int64($0, 0) }.first
             if let size, size <= maxBytes {
                 try queue(id, peer: peer, wire: clip(id).sealForDelivery(from: me, to: peer))
                 try completeSharedSend(id, to: peer)
-                try run("COMMIT")
                 return true
             }
-            try run("COMMIT")
             return false
-        } catch { try? run("ROLLBACK"); throw error }
+        }
     }
     private func readClip(_ id: String) throws -> Clip {
         guard let data = try query("SELECT data FROM clips WHERE id=?",[.text(id)],{self.blob($0,0)}).first else {throw RelayFailure.invalid}
@@ -742,9 +732,7 @@ final class Library {
     }
 
     func useClip(_ id: String, _ use: (Clip) throws -> Void) throws {
-        lock.lock(); defer { lock.unlock() }
-        try run("BEGIN IMMEDIATE")
-        do {
+        try withWriteTransaction {
             let clip = try self.clip(id)
             let burn = try query("SELECT MAX(burn) FROM clips WHERE content_key=(SELECT content_key FROM clips WHERE id=?) AND (expires IS NULL OR expires > unixepoch())", [.text(id)]) {
                 sqlite3_column_int($0, 0) != 0
@@ -757,8 +745,7 @@ final class Library {
                 try run("UPDATE clips SET last_copied=CAST(? AS REAL) WHERE id=?",
                         [.text(String(Date.now.timeIntervalSince1970)), .text(id)])
             }
-            try run("COMMIT")
-        } catch { try? run("ROLLBACK"); throw error }
+        }
     }
 
     func setBurn(_ id: String, _ enabled: Bool) throws {
@@ -788,30 +775,25 @@ final class Library {
         lock.lock(); defer { lock.unlock() }
         let ids = try query("SELECT id FROM clips WHERE " + condition, args) { self.string($0, 0) }
         guard !ids.isEmpty else { return false }
-        try run("BEGIN IMMEDIATE")
-        do {
+        try withWriteTransaction {
             for id in ids {
                 let stillExpired = try query("SELECT 1 FROM clips WHERE id=? AND (" + condition + ")",
                                              [.text(id)] + args) { _ in true }.first ?? false
                 if stillExpired { try removeClip(id) }
             }
-            try run("COMMIT")
-        } catch { try? run("ROLLBACK"); throw error }
+        }
         return true
     }
 
     func clearHistory() throws {
-        lock.lock(); defer { lock.unlock() }
-        try run("BEGIN IMMEDIATE")
-        do {
+        try withWriteTransaction {
             try run("DELETE FROM share_send")
             try run("DELETE FROM pending")
             try run("DELETE FROM forward")
             try run("DELETE FROM receipt_outbox")
             try run("DELETE FROM hub_history")
             try run("DELETE FROM clips")
-            try run("COMMIT")
-        } catch { try? run("ROLLBACK"); throw error }
+        }
     }
 
     func clearReadCache() {
@@ -835,25 +817,19 @@ final class Library {
     }
 
     func setPinned(_ ids: Set<String>) throws {
-        lock.lock(); defer { lock.unlock() }
-        try run("BEGIN IMMEDIATE")
-        do {
+        try withWriteTransaction {
             for id in ids {
                 try run("UPDATE clips SET pinned=1 WHERE content_key=(SELECT content_key FROM clips WHERE id=?)", [.text(id)])
             }
-            try run("COMMIT")
-        } catch { try? run("ROLLBACK"); throw error }
+        }
     }
 
     func delete(_ id: String) throws { try deleteClips([id]) }
 
     func deleteClips(_ ids: Set<String>) throws {
-        lock.lock(); defer { lock.unlock() }
-        try run("BEGIN IMMEDIATE")
-        do {
+        try withWriteTransaction {
             for id in ids { try removeMatchingClips(id) }
-            try run("COMMIT")
-        } catch { try? run("ROLLBACK"); throw error }
+        }
     }
 
     private func removeMatchingClips(_ id: String) throws {
@@ -877,13 +853,10 @@ final class Library {
             try run(sql, values)
             return
         }
-        lock.lock(); defer { lock.unlock() }
-        try run("BEGIN IMMEDIATE")
-        do {
+        try withWriteTransaction {
             try run(sql, values)
             try setLANAddress(address, peer: peer)
-            try run("COMMIT")
-        } catch { try? run("ROLLBACK"); throw error }
+        }
     }
     func peers()throws->[Peer] {try query("SELECT card FROM effective_peers"){self.blob($0,0)}.map{try Codec.read(Peer.self,$0)}}
     func directPeers() throws -> [Peer] {
@@ -895,9 +868,7 @@ final class Library {
         }.map { try Codec.read(Peer.self, $0) }
     }
     func setDirectoryTrust(_ trusted: Bool, for owner: String) throws {
-        lock.lock(); defer { lock.unlock() }
-        try run("BEGIN IMMEDIATE")
-        do {
+        try withWriteTransaction {
             if trusted {
                 guard try !query("SELECT 1 FROM peers WHERE id=?", [.text(owner)], { _ in true }).isEmpty
                 else { throw RelayFailure.unauthorized }
@@ -906,8 +877,7 @@ final class Library {
                 try removeDirectoryTrust(from: owner)
                 try pruneDirectoryJobs()
             }
-            try run("COMMIT")
-        } catch { try? run("ROLLBACK"); throw error }
+        }
     }
     func publishedDirectory(_ nonce: UUID, requester: String) throws -> MemberDirectory {
         let rows = try query("SELECT value,card FROM directory_revision CROSS JOIN peers WHERE EXISTS(SELECT 1 FROM peers WHERE id=?) ORDER BY id LIMIT 13",
@@ -923,9 +893,7 @@ final class Library {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let digest = Codec.hash(try encoder.encode(members.sorted { $0.id < $1.id }))
-        lock.lock(); defer { lock.unlock() }
-        try run("BEGIN IMMEDIATE")
-        do {
+        try withWriteTransaction {
             guard try trustedDirectoryDevices().contains(owner) else { throw RelayFailure.unauthorized }
             if let old = try query("SELECT revision,digest FROM directory_state WHERE owner=?", [.text(owner.id)], {
                 (sqlite3_column_int64($0,0),self.string($0,1))
@@ -939,8 +907,7 @@ final class Library {
                         [.text(owner.id),.text(peer.id),.bytes(try Codec.pack(peer)),.text(String(Int(MemberDirectory.lease)))])
             }
             try pruneDirectoryJobs()
-            try run("COMMIT")
-        } catch { try? run("ROLLBACK"); throw error }
+        }
     }
     private func removeDirectoryTrust(from owner: String) throws {
         try run("DELETE FROM trusted_directory_devices WHERE owner=?", [.text(owner)])
@@ -953,9 +920,7 @@ final class Library {
         try run("DELETE FROM receipt_outbox WHERE peer NOT IN (SELECT id FROM effective_peers)")
     }
     func unpair(_ peer:Peer)throws {
-        lock.lock(); defer {lock.unlock()}
-        try run("BEGIN IMMEDIATE")
-        do {
+        try withWriteTransaction {
             let copies = try query("SELECT id FROM hub_history WHERE hub=?", [.text(peer.id)]) { self.string($0, 0) }
             for id in copies { try removeHubCopy(id, from: peer) }
             let wasDirectory = try trustedDirectoryDevices().contains { $0.id == peer.id }
@@ -969,9 +934,7 @@ final class Library {
             try run("DELETE FROM forward WHERE origin=? OR peer=?",[.text(peer.id),.text(peer.id)])
             try run("DELETE FROM share_send WHERE peer=?", [.text(peer.id)])
             try run("DELETE FROM receipt_outbox WHERE peer=?", [.text(peer.id)])
-            try run("COMMIT")
         }
-        catch {try? run("ROLLBACK");throw error}
     }
     func lanAddress(_ peer: Peer) throws -> String {
         try query("SELECT address FROM lan_addresses WHERE peer=?", [.text(peer.id)]) { self.string($0, 0) }.first ?? ""
@@ -1012,8 +975,7 @@ final class Library {
         let key = DeliveryKey(id: event, peer: peer.id)
         guard !sending.contains(key), !hasPullLease(key) else { return false }
         let args: [Value] = [.text(event), .text(peer.id)]
-        try run("BEGIN IMMEDIATE")
-        do {
+        return try withWriteTransaction {
             let exists = try query("""
                 SELECT 1 FROM pending WHERE id=? AND peer=?
                 UNION ALL SELECT 1 FROM share_send WHERE id=? AND peer=?
@@ -1023,9 +985,8 @@ final class Library {
                 try run("DELETE FROM pending WHERE id=? AND peer=?", args)
                 try completeSharedSend(event, to: peer)
             }
-            try run("COMMIT")
             return exists
-        } catch { try? run("ROLLBACK"); throw error }
+        }
     }
 
     private func hasPullLease(_ key: DeliveryKey) -> Bool {
@@ -1057,8 +1018,7 @@ final class Library {
     private func recordDelivery(_ id: String, peer: Peer, state: DeliveryState, terminalDigest: String? = nil) throws -> Bool {
         lock.lock(); defer { lock.unlock() }
         let key = DeliveryKey(id: id, peer: peer.id)
-        try run("BEGIN IMMEDIATE")
-        do {
+        let result: (changed: Bool, releaseLease: Bool) = try withWriteTransaction {
             let args: [Value] = [.text(id), .text(peer.id)]
             // A fast recipient can respond before the origin finishes recording relay acceptance.
             if let terminalDigest, try pending(id, peer: peer).map(Codec.hash) != terminalDigest {
@@ -1069,8 +1029,7 @@ final class Library {
                     """, args + [.text(terminalDigest)])
                 let changed = sqlite3_changes(db) != 0
                 if changed { try run("DELETE FROM relay_delivery_digests WHERE id=? AND peer=?", args) }
-                try run("COMMIT")
-                return changed
+                return (changed, false)
             }
             if state == .relayed, let wire = try pending(id, peer: peer) {
                 try run("INSERT OR REPLACE INTO relay_delivery_digests VALUES(?,?,?)", args + [.text(Codec.hash(wire))])
@@ -1086,10 +1045,10 @@ final class Library {
                 """, args + args)
             try run("DELETE FROM pending WHERE id=? AND peer=?", args)
             if state == .received { try run("DELETE FROM relay_delivery_digests WHERE id=? AND peer=?", args) }
-            try run("COMMIT")
-            pullLeases.removeValue(forKey: key)
-            return true
-        } catch { try? run("ROLLBACK"); throw error }
+            return (true, true)
+        }
+        if result.releaseLease { pullLeases.removeValue(forKey: key) }
+        return result.changed
     }
     func acceptTerminalReceipt(_ receipt: TerminalReceipt, from peer: Peer) throws -> Bool {
         try recordDelivery(receipt.clip.uuidString, peer: peer, state: .received, terminalDigest: receipt.digest)

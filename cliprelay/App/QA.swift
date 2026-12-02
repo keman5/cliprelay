@@ -36,6 +36,7 @@ enum QA {
             let me=try Identity(secret:Curve25519.KeyAgreement.PrivateKey().rawRepresentation,name:sender ? "QA Mac":"QA iPhone")
             try ClipArchive.selfCheck(in: dir.appendingPathComponent("archive-tests"))
             try testCloudConfiguration()
+            try testLibraryRollback(in: dir.appendingPathComponent("rollback"))
             try testSourceDevices(in: dir.appendingPathComponent("source-devices"))
             let lib=try Library(dir.appendingPathComponent("vault"))
             try testPages(in: dir.appendingPathComponent("page-tests"))
@@ -416,6 +417,22 @@ enum QA {
         guard copied == [oldLocal.id.uuidString],
               try migrated.clip(oldLocal.id.uuidString).sourceDevice == local.rawValue else { throw RelayFailure.invalid }
         print("PASS source device persistence and removal of inferred legacy metadata")
+    }
+
+    static func testLibraryRollback(in dir: URL) throws {
+        let writer = try Library(dir)
+        let reader = try Library(dir)
+        let valid = Clip.text("Valid copy in a batch")
+        let invalid = Clip.text("")
+        do {
+            try writer.saveCopies([valid, invalid], source: "QA")
+            throw RelayFailure.storage
+        } catch RelayFailure.invalid {
+            guard try reader.macHistory().isEmpty else { throw RelayFailure.storage }
+        }
+        try writer.saveCopies([valid], source: "QA")
+        guard try reader.macHistory().map(\.id) == [valid.id.uuidString] else { throw RelayFailure.storage }
+        print("PASS failed copy batch rolls back and the next transaction commits")
     }
 
     static func testHistoryDuplicates(in dir: URL) throws {
