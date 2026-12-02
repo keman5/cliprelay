@@ -29,6 +29,7 @@ final class Library {
     let devices: PeerDirectory
     let deliveries: DeliveryQueue
     private let historyReader: HistoryReader
+    private let capacity: HistoryCapacity
     static func directory() throws -> URL {
         #if os(iOS)
         guard let root = AppGroup.container else { throw RelayFailure.storage }
@@ -42,6 +43,7 @@ final class Library {
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         database = try SQLiteConnection(root.appendingPathComponent(Self.databaseFilename), readOnly: false)
         historyReader = HistoryReader(database: database)
+        capacity = HistoryCapacity(database: database)
         deliveries = DeliveryQueue(database: database)
         devices = PeerDirectory(database: database, deliveries: deliveries)
         try LibrarySchema.prepare(database) { phrase in
@@ -77,7 +79,7 @@ final class Library {
     }
     func usage() throws -> Usage {
         let sql = """
-            SELECT COUNT(DISTINCT content_key),COALESCE(SUM(length(data)),0),
+            SELECT COUNT(DISTINCT content_key),\(HistoryCapacity.storedBytes),
             \(DeliveryQueue.usageColumns)
             FROM clips
             """
@@ -153,7 +155,7 @@ final class Library {
             if let (receipt, peer, wire) = terminalReceipt {
                 try deliveries.enqueueReceipt(receipt, to: peer, wire: wire)
             }
-            try prune(protecting: [id])
+            try capacity.pruneAfterSave(protecting: [id])
         }
     }
 
@@ -199,37 +201,13 @@ final class Library {
                 }
                 saved.insert(id)
             }
-            try prune(protecting: saved)
+            try capacity.pruneAfterSave(protecting: saved)
             return saved
         }
     }
 
     func markRecent(_ id: String) throws {
         try database.run("UPDATE clips SET rowid=(SELECT MAX(rowid)+1 FROM clips) WHERE id=?", [.text(id)])
-    }
-
-    private func prune(protecting saved: Set<String>) throws {
-        try database.run("""
-            DELETE FROM clips WHERE pinned=0 AND id NOT IN (SELECT id FROM hub_history)
-            AND rowid NOT IN (
-                SELECT rowid FROM clips WHERE id NOT IN (SELECT id FROM hub_history) ORDER BY rowid DESC LIMIT 1000
-            )
-            AND id NOT IN (\(DeliveryQueue.queuedClipIDs))
-            """)
-        var size = try database.query("SELECT COALESCE(SUM(length(data)),0) FROM clips WHERE id NOT IN (SELECT id FROM hub_history)") { sqlite3_column_int64($0, 0) }.first ?? 0
-        guard size > 160_000_000 else { return }
-        let removable = try database.query("""
-            SELECT id,length(data) FROM clips WHERE pinned=0
-            AND id NOT IN (\(DeliveryQueue.queuedClipIDs))
-            AND id NOT IN (SELECT id FROM hub_history)
-            ORDER BY rowid
-            """) { (SQLiteColumn.text($0, 0), sqlite3_column_int64($0, 1)) }
-        for (id, bytes) in removable where !saved.contains(id) {
-            try database.run("DELETE FROM clips WHERE id=?", [.text(id)])
-            size -= bytes
-            if size <= 150_000_000 { break }
-        }
-        guard size <= 160_000_000 else { throw RelayFailure.storage }
     }
 
     func recordCount(kind: String, search: String = "") throws -> Int {
@@ -373,8 +351,7 @@ final class Library {
                 if sendToPeers { try deliveries.enqueueSharedCopies(id, allowExisting: false) }
                 added += 1
             }
-            let size = try database.query("SELECT COALESCE(SUM(length(data)),0) FROM clips") { sqlite3_column_int64($0, 0) }.first ?? 0
-            guard size <= 160_000_000 else { throw RelayFailure.storage }
+            try capacity.validateImport()
             return added
         }
     }

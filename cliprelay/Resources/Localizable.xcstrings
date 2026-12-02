@@ -9171,18 +9171,18 @@
         }
       }
     },
-    "本地历史占用 · %@ / 160 MB" : {
+    "本地历史占用 · %@ / %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Local history · %@ / 160 MB"
+            "value" : "Local history · %1$@ / %2$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "本地历史占用 · %@ / 160 MB"
+            "value" : "本地历史占用 · %1$@ / %2$@"
           }
         }
       }

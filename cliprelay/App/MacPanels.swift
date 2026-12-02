@@ -567,8 +567,10 @@ struct MacSettingsPanel: View {
                 }
                 Divider()
                 let bytes = (try? model.library?.usage().historyBytes) ?? 0
-                row("History storage", "本地历史占用 · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .decimal)) / 160 MB") {
-                    ProgressView(value: Double(bytes), total: 160_000_000).labelsHidden().frame(width: 160)
+                let used = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .decimal)
+                let limit = ByteCountFormatter.string(fromByteCount: HistoryCapacity.byteLimit, countStyle: .decimal)
+                row("History storage", "本地历史占用 · \(used) / \(limit)") {
+                    ProgressView(value: Double(bytes), total: Double(HistoryCapacity.byteLimit)).labelsHidden().frame(width: 160)
                 }
                 Divider()
                 row("History", "Manage local clipboard data") {

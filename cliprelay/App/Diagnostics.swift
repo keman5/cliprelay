@@ -25,7 +25,7 @@ struct DiagnosticsSection: View {
     @ViewBuilder private var details: some View {
         if let usage {
             metric("History", String(usage.entries))
-            metric("History storage", bytes(usage.historyBytes) + " / 160 MB")
+            metric("History storage", bytes(usage.historyBytes) + " / " + bytes(HistoryCapacity.byteLimit))
             metric("Pending", String(usage.jobs))
             metric("Queued data", bytes(usage.queuedBytes))
             metric("Page read time", milliseconds.formatted(.number.precision(.fractionLength(2))) + " ms")

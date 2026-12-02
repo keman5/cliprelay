@@ -603,6 +603,49 @@ enum QA {
         print("PASS directory changes and job pruning commit or roll back together")
     }
 
+    static func testHistoryCapacity(in dir: URL) throws {
+        let library = try Library(dir)
+        let hub = try Identity(secret: Data(repeating: 63, count: 32), name: "Capacity hub").peer
+        try library.devices.pair(hub)
+        let fixture = try SQLiteConnection(dir.appendingPathComponent(Library.databaseFilename), readOnly: false)
+        try fixture.write {
+            for index in 0..<18 {
+                let id = "capacity-\(index)"
+                let cached = index >= 16
+                try fixture.run("""
+                    INSERT INTO clips(id,name,kind,source,pinned,data,content_key,captured)
+                    VALUES(?,?,'File','QA',CAST(? AS INTEGER),zeroblob(CAST(? AS INTEGER)),?,unixepoch())
+                    """, [.text(id), .text(id), .text(index == 1 || index == 2 || cached ? "0" : "1"),
+                          .text(cached ? "6000000" : "10000000"), .text(id)])
+                if cached {
+                    try fixture.run("INSERT INTO hub_history VALUES(?,?,0)", [.text(hub.id), .text(id)])
+                }
+            }
+            try fixture.run("INSERT INTO share_send VALUES(?,?)", [.text("capacity-1"), .text(hub.id)])
+        }
+        let newCopy = Clip.text("Keep this new copy")
+        try library.saveCopies([newCopy], source: "QA")
+        let ids = try library.existingHistoryIDs()
+        let usage = try library.usage()
+        guard !ids.contains("capacity-2"),
+              ["capacity-0", "capacity-1", "capacity-16", "capacity-17", newCopy.id.uuidString].allSatisfy(ids.contains),
+              usage.historyBytes > 162_000_000, usage.historyBytes < 163_000_000,
+              try library.deliveries.sharedSends(hub).contains("capacity-1")
+        else { throw RelayFailure.invalid }
+
+        var phrase = SavedPhrase()
+        phrase.text = "Archive phrase should roll back"
+        do {
+            _ = try library.importArchive([(Clip.text("Archive clip should roll back"), "QA", false)], phrases: [phrase])
+            throw RelayFailure.invalid
+        } catch RelayFailure.storage {
+            guard try library.existingHistoryIDs() == ids,
+                  try library.phraseCount() == 0,
+                  try library.usage().historyBytes == usage.historyBytes else { throw RelayFailure.invalid }
+        }
+        print("PASS history capacity protects pinned, queued, and cached clips and rolls back oversized archives")
+    }
+
     static func testHistoryDuplicates(in dir: URL) throws {
         let library = try Library(dir)
         let device = try Identity(secret: Data(repeating: 42, count: 32), name: "Mac")

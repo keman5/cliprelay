@@ -26,6 +26,7 @@ enum MacViewCheck {
         try QA.testAppearancePreferences()
         try QA.testOldLibraryMigration(in: root.appendingPathComponent("original-library"))
         try QA.testLibraryRollback(in: root.appendingPathComponent("rollback"))
+        try QA.testHistoryCapacity(in: root.appendingPathComponent("capacity"))
         try QA.testSourceDevices(in: root.appendingPathComponent("source-devices"))
         guard SourceDevice.allCases.allSatisfy({
             NSImage(systemSymbolName: $0.symbol, accessibilityDescription: $0.title) != nil
