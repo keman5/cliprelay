@@ -83,23 +83,12 @@ final class Library {
     private func writeClip(_ clip: Clip, source: String, origin: StoredClip.Origin, privateToDevice: Bool = false,
                            afterSave: (String, Bool) throws -> Void) throws {
         try database.write {
-            try clip.validate()
             let id = clip.id.uuidString
-            let alreadyStored = try StoredClip.containsMatchingID(for: clip, in: database)
-            if !alreadyStored {
-                let key = clip.historyContentKey
-                let received = origin == .received
-                let duplicate = received ? try database.query("SELECT id FROM clipboard_history WHERE content_key=?", [.text(key)]) {
-                    SQLiteColumn.text($0, 0)
-                }.first : nil
-                try StoredClip.insert(clip, source: source, key: key, origin: origin,
-                                      captured: received ? .now : nil, into: database)
-                if let duplicate { try StoredClip.inheritExpiry(from: duplicate, to: id, in: database) }
-            }
+            let inserted = try StoredClip.insertIfNew(clip, source: source, origin: origin, into: database)
             if privateToDevice || clip.deviceOnly == true {
                 try StoredClip.markPrivate(id, in: database)
             }
-            try afterSave(id, alreadyStored)
+            try afterSave(id, !inserted)
             try capacity.pruneAfterSave(protecting: [id])
         }
     }
@@ -198,12 +187,9 @@ final class Library {
             if sendToPeers, try devices.peers().isEmpty { throw RelayFailure.unauthorized }
             var added = try self.phrases.importMissing(phrases)
             for (clip, source, pinned) in records {
-                try clip.validate()
-                let id = clip.id.uuidString
-                if try StoredClip.containsMatchingID(for: clip, in: database) { continue }
-                try StoredClip.insert(clip, source: source, pinned: pinned, key: clip.historyContentKey,
-                                      origin: .archive, into: database)
-                if sendToPeers { try deliveries.enqueueSharedCopies(id, allowExisting: false) }
+                guard try StoredClip.insertIfNew(clip, source: source, pinned: pinned, origin: .archive, into: database)
+                else { continue }
+                if sendToPeers { try deliveries.enqueueSharedCopies(clip.id.uuidString, allowExisting: false) }
                 added += 1
             }
             try capacity.validateImport()

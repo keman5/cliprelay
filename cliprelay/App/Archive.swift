@@ -45,6 +45,10 @@ enum ClipArchive {
         var phrases: [SavedPhrase] = []
         var count: Int { records.count + phrases.count }
         var skipped = 0
+
+        func restore(into library: Library) throws -> Int {
+            try library.importArchive(records.map { ($0.clip, $0.source, $0.pinned) }, phrases: phrases)
+        }
     }
 
     private static func derive(_ password: String, salt: Data) throws -> SymmetricKey {
@@ -247,14 +251,13 @@ extension ClipArchive {
             throw RelayFailure.invalid
         } catch Failure.invalid {}
         let contents = try read(url, password: password)
-        let records = contents.records.map { ($0.clip, $0.source, $0.pinned) }
-        guard try target.importArchive(records, phrases: contents.phrases) == 2,
+        guard try contents.restore(into: target) == 2,
               try target.phrases.list(code: "xcj") == [phrase],
               try target.clip(clip.id.uuidString).bytes == clip.bytes,
               try target.page().first?.pinned == true else { throw RelayFailure.invalid }
         var edited = phrase; edited.text = "本机修改"
         try target.phrases.save(edited)
-        guard try target.importArchive(records, phrases: contents.phrases) == 0,
+        guard try contents.restore(into: target) == 0,
               try target.phrases.list() == [edited] else { throw RelayFailure.invalid }
         let stream = try FileHandle(forWritingTo: url)
         let end = try stream.seekToEnd()

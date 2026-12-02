@@ -105,7 +105,7 @@ enum QA {
             #if os(macOS)
             let contents = try ClipArchive.read(backup, password: backupPass)
             let imported = try Library(dir.appendingPathComponent("imports"))
-            guard try imported.importArchive(contents.records.map { ($0.clip, $0.source, $0.pinned) }) == 2,
+            guard try contents.restore(into: imported) == 2,
                   let pinned = try imported.page(kind: "Pinned").first,
                   pinned.sourceDevice == .iPhone || pinned.sourceDevice == .iPad,
                   try imported.clip(pinned.id).plain == "Sample",
@@ -878,12 +878,22 @@ enum QA {
         let invalidBatchEntry = Clip.text("Should roll back if the next archive entry conflicts")
         var conflict = replay
         conflict.bytes = Data("Different payload with the same ID".utf8)
+        try library.devices.pair(device.peer)
+        let phrase = SavedPhrase(text: "Roll back this phrase with the backup")
         do {
-            _ = try library.importArchive([(invalidBatchEntry, "Archive", false), (conflict, "Archive", false)])
+            try library.receive(conflict, source: device.peer.name)
+            throw RelayFailure.storage
+        } catch RelayFailure.invalid {
+            guard try library.clip(id).bytes == copiedAfterDeletion.bytes else { throw RelayFailure.storage }
+        }
+        do {
+            _ = try library.importArchive([(invalidBatchEntry, "Archive", false), (conflict, "Archive", false)],
+                                          phrases: [phrase], sendToPeers: true)
             throw RelayFailure.storage
         } catch RelayFailure.invalid {
             guard try !library.existingHistoryIDs().contains(invalidBatchEntry.id.uuidString),
-                  try library.clip(id).bytes == copiedAfterDeletion.bytes else { throw RelayFailure.storage }
+                  try library.clip(id).bytes == copiedAfterDeletion.bytes, try library.phrases.count() == 0,
+                  try library.deliveries.sharedSends(device.peer).isEmpty else { throw RelayFailure.storage }
         }
 
         let now = Date(timeIntervalSince1970: floor(Date.now.timeIntervalSince1970))

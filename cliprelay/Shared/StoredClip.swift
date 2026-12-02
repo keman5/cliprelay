@@ -44,8 +44,25 @@ enum StoredClip {
                   .text(clip.sourceDevice ?? "")])
     }
 
+    // Returns false for an exact-ID replay. Capture metadata belongs to the original stored row.
+    static func insertIfNew(_ clip: Clip, source: String, pinned: Bool = false, origin: Origin,
+                            into database: SQLiteConnection) throws -> Bool {
+        try clip.validate()
+        guard try !containsMatchingID(for: clip, in: database) else { return false }
+
+        let key = clip.historyContentKey
+        let isReceived = origin == .received
+        let previousID = isReceived ? try database.query("SELECT id FROM clipboard_history WHERE content_key=?", [.text(key)]) {
+            SQLiteColumn.text($0, 0)
+        }.first : nil
+        try insert(clip, source: source, pinned: pinned, key: key, origin: origin,
+                   captured: isReceived ? .now : nil, into: database)
+        if let previousID { try inheritExpiry(from: previousID, to: clip.id.uuidString, in: database) }
+        return true
+    }
+
     // A replay may carry different capture metadata, but its payload must match the stored ID.
-    static func containsMatchingID(for clip: Clip, in database: SQLiteConnection) throws -> Bool {
+    private static func containsMatchingID(for clip: Clip, in database: SQLiteConnection) throws -> Bool {
         let existing = try database.query("SELECT data FROM clips WHERE id=?",
                                           [.text(clip.id.uuidString)], decodePayload).first
         guard let existing else { return false }
@@ -97,7 +114,7 @@ enum StoredClip {
         }
     }
 
-    static func inheritExpiry(from previousID: String, to id: String, in database: SQLiteConnection) throws {
+    private static func inheritExpiry(from previousID: String, to id: String, in database: SQLiteConnection) throws {
         try database.run("""
             UPDATE clips SET (expires,expiry_seconds)=
                 (SELECT expires,expiry_seconds FROM clips WHERE id=?)

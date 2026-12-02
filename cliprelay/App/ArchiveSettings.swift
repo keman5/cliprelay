@@ -196,7 +196,7 @@ struct ArchiveSettings: View {
             defer { working = false }
             do {
                 let count = try await Task.detached {
-                    try library.importArchive(contents.records.map { ($0.clip, $0.source, $0.pinned) }, phrases: contents.phrases)
+                    try contents.restore(into: library)
                 }.value
                 report(String(localized: "Imported \(count) records"), creating: false)
                 model.reload()
