@@ -15,3 +15,4 @@ jobs:
       - run: node cliprelay/scripts/check-boundaries.mjs
       - run: brew install xcodegen
       - run: scripts/build.sh --storage-qa
+      - run: node cliprelay/scripts/check-target-boundaries.mjs

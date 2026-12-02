@@ -31,7 +31,7 @@ flowchart LR
 | 密文中继 | `cliprelay/cloud/relay.js` 处理 HTTP 和投递、读取授权。R2 拥有过期密文。 `cliprelay/cloud/wrangler.jsonc` 定义资源绑定及默认检测主机。 | `cliprelay/cloud/deploy.sh`、`scripts/verify-cloud.mjs` |
 | 发布与工具 | `cliprelay/project.yml` 定义原生 target、签名和 Bundle ID。根目录 `scripts/build.sh` 是原生构建入口。项目内 `cliprelay/build.sh` 实现本地构建。 | 浏览器与 Apple 测试在后台执行 |
 
-`npm run lint` 和 ClipNote CI 使用 TypeScript 实际解析的依赖图，阻止网页和 Worker 互相引用，以及公共契约反向依赖它们。原生 CI 用 Swift 编译器的依赖图检查 macOS 与 iOS 模拟器两种编译下的 Shared 模块，阻止它直接依赖 AppKit、UIKit 或 SwiftUI。CI 也用 `scripts/build.sh --storage-qa` 验证 SQLite 迁移、加密备份和跨表回滚。
+`npm run lint` 和 ClipNote CI 使用 TypeScript 实际解析的依赖图，阻止网页和 Worker 互相引用，以及公共契约反向依赖它们。原生 CI 用 Swift 编译器的依赖图检查 macOS 与 iOS 模拟器两种编译下的 Shared 模块，阻止它直接依赖 AppKit、UIKit 或 SwiftUI。CI 还检查 XcodeGen 实际生成的源码归属和 target 依赖，并用 `scripts/build.sh --storage-qa` 验证 SQLite 迁移、加密备份和跨表回滚。
 
 依赖应从产品入口指向使用的领域能力和运行适配器。共享规则可被多个入口调用，原生扩展可依赖 `Shared`，运行框架和入口状态由各自适配器持有。网页与原生端分别演进数据格式。原生协议、既有备份、SQLite 迁移、网页 API、Cookie 和 D1 均有现有使用方。
 
