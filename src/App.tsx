@@ -1,6 +1,7 @@
 import { useReducer, useState } from 'react';
 import {
   addClipboardItem,
+  existingCategory,
   type AddItemInput,
   toggleFavoriteItem,
   deleteClipboardItem,
@@ -79,7 +80,8 @@ export default function App() {
 
   const handleAddTag = (itemId: string, tag: string) => editAccount((account) => addTagToItem(account, itemId, tag));
   const handleRemoveTag = (itemId: string, tag: string) => editAccount((account) => removeTagFromItem(account, itemId, tag));
-  const handleChangeItemCategory = (itemId: string, category: string) => editAccount((account) => updateItemCategory(account, itemId, category));
+  const handleChangeItemCategory = (itemId: string, category: string) =>
+    editAccount((account) => updateItemCategory(account, itemId, category), (changed) => changed);
 
   // Category Management
   const saveCategoryChange = async (edit: (account: UserAccount) => ValidationResult): Promise<ValidationResult> => {
@@ -115,7 +117,7 @@ export default function App() {
   // Compute derived data
   const allItems = currentUser?.items ?? [];
   const categories = currentUser?.categories ?? [DEFAULT_CATEGORY];
-  const composerCategory = categories.includes(preferredComposerCategory) ? preferredComposerCategory : DEFAULT_CATEGORY;
+  const composerCategory = existingCategory(categories, preferredComposerCategory);
   const timelineBuckets = buildTimelineBuckets(allItems);
   const favoriteCount = allItems.filter((it) => it.favorite).length;
 

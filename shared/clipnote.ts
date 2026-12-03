@@ -30,7 +30,12 @@ export interface ValidationResult {
 export const DEFAULT_CATEGORY = '未分类';
 export const INITIAL_CATEGORIES = [DEFAULT_CATEGORY, '代码片段', '终端命令', '常用链接', '文案灵感'] as const;
 export const MAX_CATEGORY_LENGTH = 16;
+export const MAX_CATEGORIES_PER_ACCOUNT = 100;
 export const MAX_TAG_LENGTH = 24;
+
+export function categoryNameKey(name: string): string {
+  return name.toLowerCase();
+}
 
 export function categoryNameIssue(name: unknown): 'empty' | 'length' | 'reserved' | null {
   if (typeof name !== 'string' || !name.trim()) return 'empty';
@@ -128,9 +133,9 @@ export function validWorkspace(value: unknown): value is WorkspaceUpdate {
   const { revision, categories, items } = value as Partial<Record<keyof WorkspaceUpdate, unknown>>;
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
       !Array.isArray(categories) || !Array.isArray(items)) return false;
-  if (!categories.length || categories.length > 100 || !categories.includes(DEFAULT_CATEGORY) ||
+  if (!categories.length || categories.length > MAX_CATEGORIES_PER_ACCOUNT || !categories.includes(DEFAULT_CATEGORY) ||
       !categories.every(category => categoryNameIssue(category) === null) ||
-      new Set(categories.map(category => category.toLowerCase())).size !== categories.length) return false;
+      new Set(categories.map(categoryNameKey)).size !== categories.length) return false;
   return items.length <= MAX_ITEMS_PER_ACCOUNT && items.every(item => validItem(item, categories)) &&
     new Set(items.map(item => item.id)).size === items.length;
 }

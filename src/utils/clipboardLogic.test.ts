@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validatePassword, validateUsername, normalizeUsername, MAX_ITEMS_PER_ACCOUNT, type UserAccount } from '../../shared/clipnote';
+import { validatePassword, validateUsername, normalizeUsername, validWorkspace, MAX_CATEGORIES_PER_ACCOUNT, MAX_ITEMS_PER_ACCOUNT, type UserAccount } from '../../shared/clipnote';
 import {
   addClipboardItem,
   toggleFavoriteItem,
@@ -9,6 +9,7 @@ import {
   addTagToItem,
   removeTagFromItem,
   addCategory,
+  updateItemCategory,
   renameCategory,
   deleteCategory,
   buildTimelineBuckets,
@@ -104,6 +105,36 @@ test('tags, categories, favorites, delete, and clear all work accurately', () =>
   addClipboardItem(user, { content: 'b' });
   assert.equal(clearAllClipboardItems(user), 2);
   assert.equal(user.items.length, 0);
+});
+
+test('item edits only use saved categories, including legacy names with spaces', () => {
+  const user = account();
+  user.categories.push(' 旧分类 ');
+  const legacy = addClipboardItem(user, { content: 'legacy', category: ' 旧分类 ' });
+  const missing = addClipboardItem(user, { content: 'stale selection', category: '已删除' });
+  assert.ok(legacy.ok && missing.ok);
+  assert.equal(legacy.item.category, ' 旧分类 ');
+  assert.equal(missing.item.category, '未分类');
+  assert.equal(updateItemCategory(user, missing.item.id, ' 旧分类 '), true);
+  assert.equal(updateItemCategory(user, missing.item.id, '已删除'), false);
+  assert.equal(missing.item.category, ' 旧分类 ');
+  assert.deepEqual(user.categories, ['未分类', '代码片段', ' 旧分类 ']);
+  assert.equal(validWorkspace({ ...user, revision: 0 }), true);
+});
+
+test('category management and the API agree on capacity and case-insensitive names', () => {
+  const user = account();
+  for (let index = user.categories.length; index < MAX_CATEGORIES_PER_ACCOUNT; index++) {
+    assert.equal(addCategory(user, 'Category ' + index).valid, true);
+  }
+  const full = { ...user, revision: 0 };
+  assert.equal(validWorkspace(full), true);
+  assert.equal(validWorkspace({ ...full, categories: [...full.categories, 'Overflow'] }), false);
+  assert.match(addCategory(user, 'Overflow').error ?? '', /100/);
+  assert.equal(renameCategory(user, 'Category 2', 'category 2').valid, true);
+  assert.equal(renameCategory(user, 'Category 3', 'CATEGORY 2').valid, false);
+  assert.equal(renameCategory(user, '已删除', 'New').valid, false);
+  assert.equal(validWorkspace({ ...user, revision: 1 }), true);
 });
 
 test('timeline bucketing groups items by date in current month, 上个月, and earlier months (几月)', () => {

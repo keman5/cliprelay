@@ -1,6 +1,6 @@
 import {
-  DEFAULT_CATEGORY, MAX_CATEGORY_LENGTH, MAX_CONTENT_LENGTH, MAX_ITEMS_PER_ACCOUNT, MAX_TAG_LENGTH,
-  categoryNameIssue, type ClipboardItem, type UserAccount, type ValidationResult,
+  DEFAULT_CATEGORY, MAX_CATEGORY_LENGTH, MAX_CATEGORIES_PER_ACCOUNT, MAX_CONTENT_LENGTH, MAX_ITEMS_PER_ACCOUNT, MAX_TAG_LENGTH,
+  categoryNameIssue, categoryNameKey, type ClipboardItem, type UserAccount, type ValidationResult,
 } from '../../shared/clipnote';
 
 export interface AddItemInput {
@@ -54,6 +54,10 @@ export function normalizeTags(tags: string[]): string[] {
   return result;
 }
 
+export function existingCategory(categories: readonly string[], selected?: string): string {
+  return selected !== undefined && categories.includes(selected) ? selected : DEFAULT_CATEGORY;
+}
+
 export function addClipboardItem(
   account: UserAccount,
   input: AddItemInput
@@ -76,15 +80,10 @@ export function addClipboardItem(
   }
 
   const now = input.now ?? new Date();
-  const category = (input.category || DEFAULT_CATEGORY).trim() || DEFAULT_CATEGORY;
-  if (!account.categories.includes(category)) {
-    account.categories.push(category);
-  }
-
   const newItem: ClipboardItem = {
     id: `clip_${now.getTime()}_${Math.random().toString(36).slice(2, 8)}`,
     content: rawContent,
-    category,
+    category: existingCategory(account.categories, input.category),
     tags: normalizeTags(input.tags ?? []),
     favorite: false,
     createdAt: now.toISOString(),
@@ -137,12 +136,8 @@ export function removeTagFromItem(account: UserAccount, itemId: string, tagToRem
 
 export function updateItemCategory(account: UserAccount, itemId: string, newCategory: string): boolean {
   const item = account.items.find((it) => it.id === itemId);
-  if (!item) return false;
-  const cat = newCategory.trim() || DEFAULT_CATEGORY;
-  if (!account.categories.includes(cat)) {
-    account.categories.push(cat);
-  }
-  item.category = cat;
+  if (!item || item.category === newCategory || !account.categories.includes(newCategory)) return false;
+  item.category = newCategory;
   return true;
 }
 
@@ -159,8 +154,11 @@ export function addCategory(account: UserAccount, categoryName: string): Validat
   const trimmed = categoryName.trim();
   const error = categoryNameError(trimmed);
   if (error) return { valid: false, error };
-  if (account.categories.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+  if (account.categories.some((name) => categoryNameKey(name) === categoryNameKey(trimmed))) {
     return { valid: false, error: '该分类已存在' };
+  }
+  if (account.categories.length >= MAX_CATEGORIES_PER_ACCOUNT) {
+    return { valid: false, error: `每个账号最多保存 ${MAX_CATEGORIES_PER_ACCOUNT} 个分类` };
   }
   account.categories.push(trimmed);
   return { valid: true };
@@ -170,10 +168,11 @@ export function renameCategory(account: UserAccount, oldName: string, newName: s
   if (oldName === DEFAULT_CATEGORY) {
     return { valid: false, error: '默认“未分类”不可重命名' };
   }
+  if (!account.categories.includes(oldName)) return { valid: false, error: '该分类不存在' };
   const trimmed = newName.trim();
   const error = categoryNameError(trimmed, oldName);
   if (error) return { valid: false, error };
-  if (account.categories.some((c) => c !== oldName && c.toLowerCase() === trimmed.toLowerCase())) {
+  if (account.categories.some((c) => c !== oldName && categoryNameKey(c) === categoryNameKey(trimmed))) {
     return { valid: false, error: '同名分类已存在' };
   }
   account.categories = account.categories.map((c) => (c === oldName ? trimmed : c));

@@ -66,6 +66,16 @@ if (isLocal) {
       }
     }
   }
+  const fullCategories = ['未分类', ' 旧分类 ', ...Array.from({ length: 98 }, (_, i) => 'category_' + i)];
+  const fullWorkspace = { revision: 12, categories: fullCategories, items: [{ ...item, category: ' 旧分类 ' }] };
+  assert.equal((await call('/workspace', 'PUT', fullWorkspace, cookieA)).status, 200);
+  assert.equal((await call('/workspace', 'PUT', {
+    ...fullWorkspace, revision: 13, categories: [...fullCategories, 'overflow'],
+  }, cookieA)).status, 400);
+  const { data: savedCategories } = await call('/session', 'GET', undefined, cookieA);
+  assert.equal(savedCategories.revision, 13);
+  assert.deepEqual(savedCategories.account.categories, fullCategories);
+  assert.deepEqual(savedCategories.account.items, fullWorkspace.items);
 }
 assert.equal((await call('/logout', 'POST', undefined, cookieA)).status, 200);
 assert.equal((await call('/session', 'GET', undefined, cookieA)).data, null);
@@ -83,5 +93,5 @@ assert.deepEqual((await call('/session', 'GET', undefined, b.cookie)).data.accou
 assert.equal((await call('/login', 'POST', { username: names[1], password, remember: false })).status, 429);
 await call('/logout', 'POST', undefined, login.cookie);
 await call('/logout', 'POST', undefined, b.cookie);
-console.log('PASS: registration, duplicate prevention, hashing boundary, session, persistence, isolation, conflict, validation, logout, login, temporary lockout' + (isLocal ? ', 1000 × 5000 Unicode characters and concurrent snapshots' : ''));
+console.log('PASS: registration, duplicate prevention, hashing boundary, session, persistence, isolation, conflict, validation, logout, login, temporary lockout' + (isLocal ? ', 1000 × 5000 Unicode characters concurrent snapshots and category capacity' : ''));
 console.log('Test users (cleanup via D1): ' + names.join(', '));
