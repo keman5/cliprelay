@@ -535,18 +535,22 @@ enum QA {
         guard (try? library.save(conflict, source: "QA")) == nil,
               try library.clip(pinned.id.uuidString).bytes == pinned.bytes else { throw RelayFailure.invalid }
         let extensionConnection = try Library(dir)
+        guard let initial = try library.changedHistory(since: nil), initial.rows.count == 31,
+              try library.changedHistory(since: initial.version) == nil else { throw RelayFailure.invalid }
         let snapshotConnection = try SQLiteConnection(dir.appendingPathComponent(Library.databaseFilename), readOnly: true)
         let pinnedQuery = "SELECT COUNT(*) FROM clipboard_history WHERE history_pinned=1"
         try snapshotConnection.readSnapshot {
-            let pinnedCount = try snapshotConnection.query(pinnedQuery) { sqlite3_column_int($0, 0) }.first
             let version = try snapshotConnection.changeVersion()
             try extensionConnection.delete(pinned.id.uuidString)
             let countAfterDelete = try snapshotConnection.query(pinnedQuery) { sqlite3_column_int($0, 0) }.first
-            guard pinnedCount == 1, countAfterDelete == 1,
+            guard countAfterDelete == 1,
                   try snapshotConnection.changeVersion() == version else { throw RelayFailure.invalid }
         }
         let resized = try library.historyPage(filter: .text, index: lastPage.index)
         let emptied = try library.historyPage(filter: .pinned)
+        guard let updated = try library.changedHistory(since: initial.version), updated.rows.count == 30,
+              !updated.rows.contains(where: { $0.id == pinned.id.uuidString }),
+              try library.changedHistory(since: updated.version) == nil else { throw RelayFailure.invalid }
         guard emptied.count == 0, emptied.rows.isEmpty,
               resized.count == 30, resized.index == 0, resized.rows.count == 30,
               !resized.rows.contains(where: { $0.id == pinned.id.uuidString }) else { throw RelayFailure.invalid }

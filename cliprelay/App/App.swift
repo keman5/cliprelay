@@ -47,7 +47,7 @@ import Network
     #if os(macOS)
     @Published private(set) var macHistoryRows: [Summary] = []
     private weak var macHistoryLibrary: Library?
-    private var macHistoryVersion: (Int64, Int64) = (-1, -1)
+    private var macHistoryVersion: (Int64, Int64)?
     @Published private(set) var macFeedback: MacActionFeedback?
     let macClipboardToast = MacClipboardToastState()
     @Published private(set) var macPauseUntil: Date?
@@ -181,19 +181,21 @@ import Network
     func reload() {
         guard let library else { return }
         do {
+            #if os(iOS)
             try library.purgeExpired()
+            #endif
             let paired = try library.devices.peers()
             if peers != paired { peers = paired }
-            let version = try library.changeVersion()
             #if os(macOS)
-            if macHistoryLibrary !== library || macHistoryVersion != version {
-                let history = try library.history()
+            let previousVersion = macHistoryLibrary === library ? macHistoryVersion : nil
+            if let snapshot = try library.changedHistory(since: previousVersion) {
                 macHistoryLibrary = library
-                macHistoryVersion = version
-                if macHistoryRows != history { macHistoryRows = history }
+                macHistoryVersion = snapshot.version
+                if macHistoryRows != snapshot.rows { macHistoryRows = snapshot.rows }
                 else { objectWillChange.send() }
             }
             #else
+            let version = try library.changeVersion()
             if version != phoneVersion { phoneVersion = version; phoneRevision += 1 }
             #endif
         } catch { notice = error.localizedDescription }

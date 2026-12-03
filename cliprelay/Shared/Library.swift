@@ -121,6 +121,15 @@ final class Library {
         try database.changeVersion()
     }
 
+    func changedHistory(since previousVersion: (Int64, Int64)?) throws -> (version: (Int64, Int64), rows: [Summary])? {
+        try purgeExpired()
+        return try database.readSnapshot {
+            let version = try database.changeVersion()
+            if let previousVersion, version == previousVersion { return nil }
+            return (version, try historyReader.all())
+        }
+    }
+
     func historyPage(filter: HistoryReader.Filter = .all, index: Int = 0) throws -> HistoryReader.Page {
         try purgeExpired()
         return try historyReader.page(filter: filter, index: index)
