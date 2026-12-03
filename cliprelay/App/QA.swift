@@ -37,6 +37,7 @@ enum QA {
             try testStorage(in: dir.appendingPathComponent("storage"))
             #if os(iOS)
             try testAppGroup()
+            try await testPhoneHistoryRevision(in: dir.appendingPathComponent("history-revision"))
             #endif
             try testCloudConfiguration()
             try testSyncSchedule()
@@ -558,6 +559,26 @@ enum QA {
     }
 
     #if os(iOS)
+    @MainActor private static func testPhoneHistoryRevision(in dir: URL) throws {
+        let first = try Library(dir.appendingPathComponent("first"))
+        let second = try Library(dir.appendingPathComponent("second"))
+        try first.save(.text("First library"), source: "QA")
+        try second.save(.text("Second library"), source: "QA")
+        guard try first.changeVersion() == second.changeVersion() else { throw RelayFailure.invalid }
+
+        let identity = try Identity(secret: Data(repeating: 36, count: 32), name: "History revision QA")
+        let model = Model()
+        model.transfer = Exchange(first, identity)
+        model.reload()
+        let revision = model.phoneRevision
+        model.reload()
+        guard revision > 0, model.phoneRevision == revision else { throw RelayFailure.invalid }
+        model.transfer = Exchange(second, identity)
+        model.reload()
+        guard model.phoneRevision == revision + 1 else { throw RelayFailure.invalid }
+        print("PASS iOS history refreshes after switching libraries with the same database version")
+    }
+
     static func testAppGroup() throws {
         guard let identifier = AppGroup.identifier, !identifier.isEmpty, AppGroup.container != nil,
               let plugins = Bundle.main.builtInPlugInsURL else { throw RelayFailure.storage }

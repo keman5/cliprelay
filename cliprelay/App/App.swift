@@ -26,11 +26,12 @@ import Network
     var busy: Bool { syncSchedule.isRunning }
     @Published private(set) var lastTransferRoute: String?
     private let clipboardSettings: UserDefaults
+    private weak var historyLibrary: Library?
+    private var historyVersion: (Int64, Int64)?
     #if os(iOS)
     @Published private(set) var phoneToast: PhoneToast?
     private var phoneToastExpiry: Task<Void, Never>?
     @Published private(set) var phoneRevision = 0
-    private var phoneVersion: (Int64, Int64) = (-1, -1)
     private let phoneClipboard = PhoneClipboard()
     private var phoneWiFi: NWPathMonitor?
     #endif
@@ -46,8 +47,6 @@ import Network
     var library:Library? {transfer?.library}
     #if os(macOS)
     @Published private(set) var macHistoryRows: [Summary] = []
-    private weak var macHistoryLibrary: Library?
-    private var macHistoryVersion: (Int64, Int64)?
     @Published private(set) var macFeedback: MacActionFeedback?
     let macClipboardToast = MacClipboardToastState()
     @Published private(set) var macPauseUntil: Date?
@@ -186,17 +185,22 @@ import Network
             #endif
             let paired = try library.devices.peers()
             if peers != paired { peers = paired }
+            let previousVersion = historyLibrary === library ? historyVersion : nil
+            let version: (Int64, Int64)
             #if os(macOS)
-            let previousVersion = macHistoryLibrary === library ? macHistoryVersion : nil
-            if let snapshot = try library.changedHistory(since: previousVersion) {
-                macHistoryLibrary = library
-                macHistoryVersion = snapshot.version
-                if macHistoryRows != snapshot.rows { macHistoryRows = snapshot.rows }
-                else { objectWillChange.send() }
-            }
+            guard let snapshot = try library.changedHistory(since: previousVersion) else { return }
+            version = snapshot.version
             #else
-            let version = try library.changeVersion()
-            if version != phoneVersion { phoneVersion = version; phoneRevision += 1 }
+            version = try library.changeVersion()
+            if let previousVersion, previousVersion == version { return }
+            #endif
+            historyLibrary = library
+            historyVersion = version
+            #if os(macOS)
+            if macHistoryRows != snapshot.rows { macHistoryRows = snapshot.rows }
+            else { objectWillChange.send() }
+            #else
+            phoneRevision += 1
             #endif
         } catch { notice = error.localizedDescription }
     }
