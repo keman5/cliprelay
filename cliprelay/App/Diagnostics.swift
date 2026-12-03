@@ -51,7 +51,7 @@ struct DiagnosticsSection: View {
         guard let library = model.library else { return }
         do {
             let start = ProcessInfo.processInfo.systemUptime
-            _ = try library.page()
+            _ = try library.historyPage()
             milliseconds = (ProcessInfo.processInfo.systemUptime - start) * 1_000
             usage = try library.usage()
         } catch {

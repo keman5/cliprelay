@@ -28,7 +28,8 @@ final class Keyboard: UIInputViewController {
     private let muted = Keyboard.color(104, 166)
     private let accent = UIColor(red: 1, green: 0.51, blue: 0.13, alpha: 1)
     private var clips=true, chinese=false, shifted=false, symbols=false
-    private var query="", page=0, filter="", candidatePage=0
+    private var query="", page=0, candidatePage=0
+    private var filter = HistoryReader.Filter.all
     private var hint=""
     private var library: Library?
     private var clipboardMonitor: Task<Void, Never>?
@@ -168,7 +169,7 @@ final class Keyboard: UIInputViewController {
             let send = !manually && ClipRelayPreferences.keyboardSendsClipboard.isEnabled()
             let ids = try library.saveCopies([clip], source: "Keyboard", mode: send ? .sendToPeers : .privateToDevice)
             if send { Task { await ExtensionDelivery.attempt(library, ids: ids) } }
-            if manually { pinnedOnly = false; filter = ""; listOffset = .zero }
+            if manually { pinnedOnly = false; filter = .all; listOffset = .zero }
             page = 0
             hint = ""
         } catch {
@@ -408,7 +409,7 @@ final class Keyboard: UIInputViewController {
         tabs.layer.cornerRadius = 17
         for (index, title) in ["Clipboard", "Phrases"].enumerated() {
             let tab = button(localize(title), size: 14) { k in
-                k.pinnedOnly = index == 1; k.filter = ""; k.page = 0; k.expanded = nil; k.hint = ""; k.listOffset = .zero; k.render()
+                k.pinnedOnly = index == 1; k.filter = .all; k.page = 0; k.expanded = nil; k.hint = ""; k.listOffset = .zero; k.render()
             }
             if pinnedOnly == (index == 1) {
                 tab.backgroundColor = accent; tab.layer.cornerRadius = 17
@@ -419,11 +420,12 @@ final class Keyboard: UIInputViewController {
         let filterKey = button(icon: pinnedOnly ? "plus" : "checklist", name: localize(pinnedOnly ? "Add phrase" : "Filter"), role: .circle) { k in
             if k.pinnedOnly { k.startDraft(SavedPhrase(), editing: false) }
         }
-        if !pinnedOnly { filterKey.menu = UIMenu(children: ["","Pinned","Text","Rich text","Image","File"].map { kind in
-            UIAction(title: localize(kind.isEmpty ? "All" : kind), state: filter == kind ? .on : .off) { [weak self] _ in
-                self?.pinnedOnly = false; self?.filter = kind; self?.page = 0; self?.render()
+        if !pinnedOnly { filterKey.menu = UIMenu(children: HistoryReader.Filter.allCases.map { choice in
+            UIAction(title: localize(choice == .all ? "All" : choice.rawValue), state: filter == choice ? .on : .off) { [weak self] _ in
+                self?.pinnedOnly = false; self?.filter = choice; self?.page = 0; self?.render()
             }
         })
+        filterKey.accessibilityIdentifier = "keyboard.history.filter"
         filterKey.showsMenuAsPrimaryAction = true }
         filterKey.isEnabled = !pinnedOnly || library != nil
         let gear = button(icon: "gearshape", name: localize("Settings"), role: .circle) { _ in }
@@ -469,7 +471,7 @@ final class Keyboard: UIInputViewController {
             records = []
             saved = phrases?.rows ?? []
         } else {
-            let history = try? library?.keyboardHistoryPage(kind: filter, index: page)
+            let history = try? library?.historyPage(filter: filter, index: page)
             count = history?.count ?? 0
             page = history?.index ?? 0
             records = history?.rows ?? []

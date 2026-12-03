@@ -29,6 +29,19 @@ struct Summary: Identifiable, Sendable, Equatable {
 final class HistoryReader {
     static let pageSize = 30
 
+    enum Filter: String, CaseIterable {
+        case all = ""
+        case pinned = "Pinned"
+        case text = "Text"
+        case richText = "Rich text"
+        case image = "Image"
+        case file = "File"
+
+        // Keep the legacy eligibility rule for rows without a name.
+        fileprivate static let predicate = "(?='' OR kind=? OR (?='Pinned' AND history_pinned=1)) AND name IS NOT NULL"
+        fileprivate var bindings: [SQLiteConnection.Value] { [.text(rawValue), .text(rawValue), .text(rawValue)] }
+    }
+
     struct Page {
         let count: Int
         let index: Int
@@ -36,19 +49,9 @@ final class HistoryReader {
     }
 
     private let database: SQLiteConnection
-    private struct HistoryFilter: Equatable {
-        let kind: String
-        let search: String
-
-        // The keyboard uses a name filter. Full-text history search also reads the clip body.
-        static let predicate = "(?='' OR kind=? OR (?='Pinned' AND history_pinned=1)) AND instr(lower(name),lower(?))>0"
-        var bindings: [SQLiteConnection.Value] { [.text(kind), .text(kind), .text(kind), .text(search)] }
-    }
-
     private struct PageKey: Equatable {
-        let filter: HistoryFilter
+        let filter: Filter
         let offset: Int
-        let pinnedFirst: Bool
     }
     private var cachedPages: [(key: PageKey, rows: [Summary])] = []
     private var cacheVersion: (local: Int64, external: Int64) = (-1, -1)
@@ -63,12 +66,8 @@ final class HistoryReader {
         cachedPages.removeAll()
     }
 
-    func count(kind: String, search: String) throws -> Int {
-        try count(HistoryFilter(kind: kind, search: search))
-    }
-
-    private func count(_ filter: HistoryFilter) throws -> Int {
-        try database.query("SELECT COUNT(*) FROM clipboard_history WHERE \(HistoryFilter.predicate)", filter.bindings) {
+    private func count(_ filter: Filter) throws -> Int {
+        try database.query("SELECT COUNT(*) FROM clipboard_history WHERE \(Filter.predicate)", filter.bindings) {
             Int(sqlite3_column_int64($0, 0))
         }.first ?? 0
     }
@@ -78,20 +77,12 @@ final class HistoryReader {
                            [], Self.summary)
     }
 
-    func page(kind: String, search: String, offset: Int, pinnedFirst: Bool) throws -> [Summary] {
-        database.lock()
-        defer { database.unlock() }
-        return try page(PageKey(filter: HistoryFilter(kind: kind, search: search),
-                                offset: max(0, offset), pinnedFirst: pinnedFirst))
-    }
-
-    func keyboardPage(kind: String, index: Int) throws -> Page {
+    func page(filter: Filter, index: Int) throws -> Page {
         try database.readSnapshot {
-            let filter = HistoryFilter(kind: kind, search: "")
             let count = try count(filter)
             let last = max(0, (count - 1) / Self.pageSize)
             let index = min(max(0, index), last)
-            let key = PageKey(filter: filter, offset: index * Self.pageSize, pinnedFirst: true)
+            let key = PageKey(filter: filter, offset: index * Self.pageSize)
             return try Page(count: count, index: index, rows: page(key))
         }
     }
@@ -107,11 +98,11 @@ final class HistoryReader {
             cachedPages.append(hit)
             return hit.rows
         }
-        let order = (key.pinnedFirst ? "history_pinned DESC, " : "") +
-            "(SELECT MAX(position) FROM hub_history WHERE id=clipboard_history.id) DESC, history_rowid DESC"
         let rows = try database.query("""
-            SELECT \(Self.summaryColumns) FROM clipboard_history WHERE \(HistoryFilter.predicate)
-            ORDER BY \(order) LIMIT \(Self.pageSize) OFFSET CAST(? AS INTEGER)
+            SELECT \(Self.summaryColumns) FROM clipboard_history WHERE \(Filter.predicate)
+            ORDER BY history_pinned DESC,
+                (SELECT MAX(position) FROM hub_history WHERE id=clipboard_history.id) DESC, history_rowid DESC
+            LIMIT \(Self.pageSize) OFFSET CAST(? AS INTEGER)
             """, key.filter.bindings + [.text(String(key.offset))], Self.summary)
         if cachedPages.count == 4 { cachedPages.removeFirst() }
         cachedPages.append((key, rows))

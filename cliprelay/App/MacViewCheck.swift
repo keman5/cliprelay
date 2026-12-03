@@ -1141,7 +1141,7 @@ enum MacViewCheck {
         try model.recordClipboardCopies(in: board, source: "QA", sendToPeers: true)
         let manual = Clip.text("Manually added during pause")
         try model.save([manual])
-        guard try library.recordCount(kind: "") == 2,
+        guard try library.history().count == 2,
               try library.deliveries.sharedSends(peer) == [prior.id.uuidString]
         else { throw RelayFailure.invalid }
 
@@ -1160,7 +1160,7 @@ enum MacViewCheck {
               restarted.newClipboardVersion(in: board, at: end) == board.changeCount
         else { throw RelayFailure.invalid }
         try restarted.recordClipboardCopies(in: board, source: "QA", sendToPeers: true)
-        guard try library.recordCount(kind: "") == 3,
+        guard try library.history().count == 3,
               try library.deliveries.sharedSends(peer).count == 2
         else { throw RelayFailure.invalid }
         print("PASS 15-minute clipboard pause persists across restart and skips paused copies")
@@ -1534,7 +1534,7 @@ enum MacViewCheck {
         _ = try library.importArchive([(old, "QA", false), (pinned, "QA", true), (fresh, "QA", false)], sendToPeers: true)
         overrides[key] = 24
         defaults.setVolatileDomain(overrides, forName: domain)
-        let ids = try Set(library.page().map(\.id))
+        let ids = try Set(library.history().map(\.id))
         guard ids == [pinned.id.uuidString, fresh.id.uuidString] else { throw RelayFailure.invalid }
 
         let receipt = TerminalReceipt(id: UUID(), clip: fresh.id, digest: "qa")
@@ -1545,7 +1545,7 @@ enum MacViewCheck {
         guard queued.jobs == before.jobs + 1, queued.queuedBytes == before.queuedBytes + Int64(wire.count)
         else { throw RelayFailure.invalid }
         library.clearReadCache()
-        guard try library.recordCount(kind: "") == ids.count else { throw RelayFailure.invalid }
+        guard try library.historyPage().count == ids.count else { throw RelayFailure.invalid }
         let emoji = String(repeating: "👨‍👩‍👧‍👦", count: 80)
         let unicodeClip = Clip.text(emoji)
         try unicodeClip.validate()
@@ -1557,7 +1557,7 @@ enum MacViewCheck {
         do { _ = try fileClip(root); throw RelayFailure.invalid }
         catch RelayFailure.unsupportedFile {}
         try library.clearHistory()
-        guard try library.page().isEmpty, try library.deliveries.sharedSends(peer).isEmpty,
+        guard try library.history().isEmpty, try library.deliveries.sharedSends(peer).isEmpty,
               try library.usage().jobs == 0, try library.deliveries.terminalReceipts(to: peer).isEmpty,
               try library.devices.pairingDate(peer) == paired else { throw RelayFailure.invalid }
         try library.unpair(peer)

@@ -110,25 +110,13 @@ final class Library {
         }
     }
 
-    func recordCount(kind: String, search: String = "") throws -> Int {
-        try purgeExpired()
-        return try historyReader.count(kind: kind, search: search)
-    }
-
     func changeVersion() throws -> (Int64, Int64) {
         try database.changeVersion()
     }
 
-    func page(kind: String = "", search: String = "", offset: Int = 0, pinnedFirst: Bool = false) throws -> [Summary] {
-        database.lock()
-        defer { database.unlock() }
+    func historyPage(filter: HistoryReader.Filter = .all, index: Int = 0) throws -> HistoryReader.Page {
         try purgeExpired()
-        return try historyReader.page(kind: kind, search: search, offset: offset, pinnedFirst: pinnedFirst)
-    }
-
-    func keyboardHistoryPage(kind: String, index: Int) throws -> HistoryReader.Page {
-        try purgeExpired()
-        return try historyReader.keyboardPage(kind: kind, index: index)
+        return try historyReader.page(filter: filter, index: index)
     }
 
     func hubHistory() throws -> [HubHistoryEntry] {

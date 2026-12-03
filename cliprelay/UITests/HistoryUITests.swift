@@ -212,6 +212,19 @@ final class HistoryUITests: XCTestCase {
             paste.tap()
         }
         XCTAssertTrue(saved.waitForExistence(timeout: 8))
+
+        let filter = app.buttons["keyboard.history.filter"]
+        func chooseFilter(_ titles: [String]) {
+            XCTAssertTrue(filter.waitForExistence(timeout: 5))
+            filter.tap()
+            let choice = app.buttons.matching(NSPredicate(format: "label IN %@", titles)).firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 5))
+            choice.tap()
+        }
+        chooseFilter(["Image", "图片"])
+        XCTAssertTrue(saved.waitForNonExistence(timeout: 5))
+        chooseFilter(["Text", "文本"])
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
     }
 
     @MainActor func testSafariCopyLink() throws {

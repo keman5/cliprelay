@@ -259,7 +259,7 @@ extension ClipArchive {
         guard try contents.restore(into: target) == 2,
               try target.phrases.list(code: "xcj") == [phrase],
               try target.clip(clip.id.uuidString).bytes == clip.bytes,
-              try target.page().first?.pinned == true else { throw RelayFailure.invalid }
+              try target.history().first?.pinned == true else { throw RelayFailure.invalid }
         var edited = phrase; edited.text = "本机修改"
         try target.phrases.save(edited)
         guard try contents.restore(into: target) == 0,

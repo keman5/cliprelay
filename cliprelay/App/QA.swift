@@ -101,10 +101,10 @@ enum QA {
             let contents = try ClipArchive.read(backup, password: backupPass)
             let imported = try Library(dir.appendingPathComponent("imports"))
             guard try contents.restore(into: imported) == 2,
-                  let pinned = try imported.page(kind: "Pinned").first,
+                  let pinned = try imported.historyPage(filter: .pinned).rows.first,
                   pinned.sourceDevice == .iPhone || pinned.sourceDevice == .iPad,
                   try imported.clip(pinned.id).plain == "Sample",
-                  let file = try imported.page(kind: "File").first,
+                  let file = try imported.historyPage(filter: .file).rows.first,
                   try imported.clip(file.id).bytes == Data([1, 2, 3]) else { throw RelayFailure.invalid }
             #endif
             stage = "LAN text"
@@ -149,7 +149,7 @@ enum QA {
             try ex.queue(.text(text), to: [peer])
             guard try await ex.flush(to: peer, cloud: nil) == ["LAN"] else { throw RelayFailure.invalid }
             try await wait {
-                guard let row = try lib.page().first(where: { $0.name == opposite && $0.source == peer.name }) else { return false }
+                guard let row = try lib.history().first(where: { $0.name == opposite && $0.source == peer.name }) else { return false }
                 let origins: [SourceDevice] = sender ? [.iPhone, .iPad] : [.macBook, .macMini, .mac]
                 guard let origin = row.sourceDevice, origins.contains(origin) else { throw RelayFailure.invalid }
                 let clip = try lib.clip(row.id)
@@ -190,14 +190,14 @@ enum QA {
                     let client = Exchange(lib, me)
                     guard client.discovery.services.isEmpty else { throw RelayFailure.invalid }
                     try await wait {
-                        try lib.page().contains { $0.name == opposite }
+                        try lib.history().contains { $0.name == opposite }
                     }
                     let deadline = ContinuousClock.now + .seconds(6)
                     repeat {
                         if try await client.pullLAN(from: peer) > 0 { break }
                         try await Task.sleep(for: .milliseconds(250))
                     } while ContinuousClock.now < deadline
-                    guard try lib.page().contains(where: { $0.name == queued && $0.source == peer.name }) else {
+                    guard try lib.history().contains(where: { $0.name == queued && $0.source == peer.name }) else {
                         throw RelayFailure.invalid
                     }
                 }
@@ -222,7 +222,7 @@ enum QA {
                 }
                 #else
                 let cutoff = ContinuousClock.now + .seconds(5)
-                while try !lib.page().contains(where: { $0.name == freshText }) {
+                while try !lib.history().contains(where: { $0.name == freshText }) {
                     guard ContinuousClock.now < cutoff else { throw RelayFailure.unavailable }
                     try await Task.sleep(for: .milliseconds(25))
                 }
@@ -250,11 +250,11 @@ enum QA {
                 _ = try await ex.pull(cloud)
                 try await ex.flushTerminalReceipts(to: peer, cloud: cloud, address: disconnected)
                 if try lib.deliveries.deliveryStates(attachmentID) == [peer.id: .received],
-                   try lib.page().contains(where: { $0.name == expected && $0.source == peer.name }) { break }
+                   try lib.history().contains(where: { $0.name == expected && $0.source == peer.name }) { break }
                 try await Task.sleep(nanoseconds:500_000_000)
             } while ContinuousClock.now < receiptDeadline
             stage = "cloud incoming file integrity"
-            guard let row=try lib.page().first(where:{$0.name==expected && $0.source==peer.name}),
+            guard let row=try lib.history().first(where:{$0.name==expected && $0.source==peer.name}),
                   try lib.clip(row.id).bytes==Data(repeating:sender ? 66:65,count:Clip.limit) else {throw RelayFailure.invalid}
             stage = "persistent cloud terminal receipt"
             guard try Library(lib.root).deliveries.deliveryStates(attachmentID) == [peer.id: .received] else { throw RelayFailure.invalid }
@@ -355,7 +355,7 @@ enum QA {
             let image = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgiPr/HwAEEAJZs1E1mQAAAABJRU5ErkJggg==")!
             try await recordClipboardFixtures(file: file, image: image, from: hub, in: dir)
             let library = hub.library
-            let captures = try library.page()
+            let captures = try library.history()
             guard let copied = captures.first(where: { $0.name == "Copied.txt" }),
                   let screenshot = captures.first(where: { $0.name == "public.png" }),
                   try library.clip(copied.id).bytes == file, try library.clip(screenshot.id).bytes == image
@@ -377,7 +377,7 @@ enum QA {
         }
 
         func verifyHub(_ library: Library) throws {
-            guard try library.usage().jobs == 0, try library.recordCount(kind: "") == 39 else {
+            guard try library.usage().jobs == 0, try library.history().count == 39 else {
                 throw RelayFailure.invalid
             }
         }
@@ -389,7 +389,7 @@ enum QA {
         }
 
         func verifyInitial(in library: Library, pinnedID: String) throws {
-            let rows = try library.page(pinnedFirst: true) + library.page(offset: 30, pinnedFirst: true)
+            let rows = try library.historyPage().rows + library.historyPage(index: 1).rows
             guard rows.count == 37, rows.first?.id == pinnedID, rows.first?.fromHub == true,
                   let origin = rows.first?.sourceDevice, [.macBook, .macMini, .mac].contains(origin),
                   !rows.contains(where: { $0.name == burn.name }),
@@ -401,7 +401,8 @@ enum QA {
         }
 
         func verifyUpdated(in library: Library, pinnedID: String, localID: String) throws {
-            guard try library.recordCount(kind: "") == 37, try library.page(pinnedFirst: true).first?.name == "New history",
+            let page = try library.historyPage()
+            guard page.count == 37, page.rows.first?.name == "New history",
                   (try? library.clip(pinnedID)) == nil, try library.clip(localID).text == local.text,
                   try library.usage().jobs == 0 else { throw RelayFailure.invalid }
         }
@@ -500,7 +501,7 @@ enum QA {
                   try loadClip(entry).text == original.text, try loadClip(entry).date == entry.captured
             else { throw RelayFailure.invalid }
         }
-        guard try library.page().map(\.id) == [other.id.uuidString], try library.phrases.count() == 0
+        guard try library.history().map(\.id) == [other.id.uuidString], try library.phrases.count() == 0
         else { throw RelayFailure.invalid }
         print("PASS history export has a consistent snapshot across a concurrent deletion")
 
@@ -521,13 +522,11 @@ enum QA {
         try library.pin(pinned.id.uuidString)
         for index in 0..<30 { try library.save(.text("fixture \(index)"), source: "QA") }
         let stats = try library.usage()
-        guard try library.page().count == 30, try library.page(offset: 30).first?.id == pinned.id.uuidString,
-              try library.page(kind: "Pinned", search: "keep").count == 1,
-              try library.recordCount(kind: "Pinned", search: "keep") == 1,
-              try library.recordCount(kind: "Text", search: "fixture") == 30,
+        let pinnedPage = try library.historyPage(filter: .pinned)
+        guard pinnedPage.count == 1, pinnedPage.rows.map(\.id) == [pinned.id.uuidString],
               stats.entries == 31, stats.historyBytes > 0, stats.jobs == 0 else { throw RelayFailure.invalid }
-        let firstPage = try library.keyboardHistoryPage(kind: "Text", index: -1)
-        let lastPage = try library.keyboardHistoryPage(kind: "Text", index: Int.max)
+        let firstPage = try library.historyPage(filter: .text, index: -1)
+        let lastPage = try library.historyPage(filter: .text, index: Int.max)
         guard firstPage.count == 31, firstPage.index == 0, firstPage.rows.count == 30,
               firstPage.rows.first?.id == pinned.id.uuidString,
               lastPage.count == 31, lastPage.index == 1, lastPage.rows.count == 1 else { throw RelayFailure.invalid }
@@ -546,9 +545,9 @@ enum QA {
             guard pinnedCount == 1, countAfterDelete == 1,
                   try snapshotConnection.changeVersion() == version else { throw RelayFailure.invalid }
         }
-        let resized = try library.keyboardHistoryPage(kind: "Text", index: lastPage.index)
-        guard try library.page(kind: "Pinned", search: "keep").isEmpty,
-              try library.recordCount(kind: "Pinned", search: "keep") == 0,
+        let resized = try library.historyPage(filter: .text, index: lastPage.index)
+        let emptied = try library.historyPage(filter: .pinned)
+        guard emptied.count == 0, emptied.rows.isEmpty,
               resized.count == 30, resized.index == 0, resized.rows.count == 30,
               !resized.rows.contains(where: { $0.id == pinned.id.uuidString }) else { throw RelayFailure.invalid }
         print("PASS keyboard history snapshot and external deletion clamp the cached last page")
@@ -919,29 +918,29 @@ enum QA {
         try library.receive(newer, source: device.peer.name)
         try library.receive(original, source: "Old retry")
         let reopened = try Library(dir)
-        let visible = try reopened.page()
+        let visible = try reopened.history()
         guard visible.count == 1, visible.first?.id == newer.id.uuidString,
               visible.first?.source == device.peer.name, visible.first?.pinned == true,
-              try reopened.recordCount(kind: "") == 1, try reopened.page(kind: "Text").isEmpty else {
+              try reopened.historyPage(filter: .text).rows.isEmpty else {
             print("FAIL duplicate clipboard content should show only the latest source")
             throw RelayFailure.invalid
         }
         var recopy = Clip.text("Same content")
         recopy.date = newer.date.addingTimeInterval(1)
         try reopened.saveCopies([recopy], source: "Safari")
-        guard let row = try library.page().first, row.source == "Safari", row.pinned,
-              try library.page().count == 1, try library.hubHistory().first?.captured == recopy.date,
+        guard let row = try library.history().first, row.source == "Safari", row.pinned,
+              try library.history().count == 1, try library.hubHistory().first?.captured == recopy.date,
               try library.withArchiveSnapshot({ entries, _, _ in entries.first?.captured }) == recopy.date, try library.usage().entries == 1 else {
             print("FAIL recopy should update the source and timestamp in history and exports")
             throw RelayFailure.invalid
         }
         try reopened.pin(row.id)
-        guard try library.page(kind: "Pinned").isEmpty else { throw RelayFailure.invalid }
+        guard try library.historyPage(filter: .pinned).rows.isEmpty else { throw RelayFailure.invalid }
         try reopened.delete(row.id)
-        guard try library.page().isEmpty else { throw RelayFailure.invalid }
+        guard try library.history().isEmpty else { throw RelayFailure.invalid }
         let copiedAfterDeletion = Clip.text("Same content")
         try reopened.saveCopies([copiedAfterDeletion], source: "Safari")
-        let restored = try library.page()
+        let restored = try library.history()
         guard restored.count == 1, restored.first?.id == copiedAfterDeletion.id.uuidString else { throw RelayFailure.invalid }
         print("PASS clipboard history deduplicates content, preserves pinning and accepts a new copy after deletion")
 
@@ -1145,7 +1144,7 @@ enum QA {
         try hub.library.save(localOnly, source: "QA")
         let pulled = try await pullClient.pullLAN(from: hub.me.peer)
         let remaining = try await pullClient.pullLAN(from: hub.me.peer)
-        guard pulled == 1, remaining == 0, try pullClient.library.page().map(\.id) == [outgoing.id.uuidString],
+        guard pulled == 1, remaining == 0, try pullClient.library.history().map(\.id) == [outgoing.id.uuidString],
               try hub.library.deliveries.pendingIDs(pullClient.me.peer).isEmpty,
               try hub.library.deliveries.sharedSends(pullClient.me.peer).isEmpty else { throw RelayFailure.invalid }
         try hub.library.unpair(pullClient.me.peer)
@@ -1176,8 +1175,8 @@ enum QA {
         print("PASS transfer events report sent, received, and delivery changes on the main actor")
         print("QA accepted forwarding job")
         let persisted = try Library(hub.library.root)
-        guard try persisted.deliveries.forwards(to: destination.me.peer).first?.id == id, try persisted.page().isEmpty,
-              try destination.library.page().isEmpty else { throw RelayFailure.invalid }
+        guard try persisted.deliveries.forwards(to: destination.me.peer).first?.id == id, try persisted.history().isEmpty,
+              try destination.library.history().isEmpty else { throw RelayFailure.invalid }
         guard try await hub.flushForwarded(to: destination.me.peer, cloud: nil, address: .hostPort(host: "127.0.0.1", port: 48234)) == ["LAN"],
               try destination.library.clip(id).bytes == clip.bytes,
               try persisted.deliveries.forwards(to: destination.me.peer).isEmpty,
