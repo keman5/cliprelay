@@ -220,19 +220,12 @@ import Network
             guard path.status == .satisfied else { return }
             Task { @MainActor in
                 guard let self, UIApplication.shared.applicationState == .active, !self.peers.isEmpty else { return }
-                self.refreshPhoneDiscovery()
+                self.startNetworking(refreshingDiscovery: true)
                 self.retryPhoneSync()
             }
         }
         phoneWiFi = monitor
         monitor.start(queue: .main)
-    }
-
-    private func refreshPhoneDiscovery() {
-        guard !peers.isEmpty, ClipRelayPreferences.discoveryEnabled else { return }
-        if transfer?.hasListener == true {
-            transfer?.discovery.restart()
-        } else { startNetworking() }
     }
 
     func phoneDidBecomeActive() {
@@ -249,10 +242,10 @@ import Network
         startQuietSync()
     }
     #endif
-    func startNetworking(port: UInt16 = 0) {
+    func startNetworking(port: UInt16 = 0, refreshingDiscovery: Bool = false) {
         guard let transfer else { return }
         do {
-            guard try transfer.start(port: port) else { return }
+            guard try transfer.start(port: port, refreshingDiscovery: refreshingDiscovery) else { return }
             updateListenerFeedback(nil)
         } catch { updateListenerFeedback(error) }
         #if os(iOS)

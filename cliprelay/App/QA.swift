@@ -1032,7 +1032,7 @@ enum QA {
         print("PASS pin and burn affect all formats of the same content, and a failed copy preserves them")
     }
     #if os(macOS)
-    @MainActor private static func testListenerRecovery(_ exchange: Exchange, occupiedPort: UInt16) async throws {
+    @MainActor private static func testListenerRecovery(_ exchange: Exchange, occupiedPort: UInt16, visiblePeer: Peer) async throws {
         let model = Model()
         model.transfer = exchange
         model.startNetworking(port: occupiedPort)
@@ -1053,6 +1053,15 @@ enum QA {
             throw RelayFailure.invalid
         }
         print("PASS listener failure preserves local history, retry restores listening, and repeated starts preserve the active port")
+
+        exchange.discovery.stop()
+        model.startNetworking(port: occupiedPort, refreshingDiscovery: true)
+        for _ in 0..<100 where !exchange.discovery.services.contains(visiblePeer.service) {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        guard exchange.listeningPort == 48243, model.listenerIssue == nil,
+              exchange.discovery.services.contains(visiblePeer.service) else { throw RelayFailure.invalid }
+        print("PASS refreshing discovery finds live peers without restarting the listener")
     }
 
     @MainActor static func testForwarding(in dir: URL) async throws {
@@ -1091,7 +1100,7 @@ enum QA {
         try destination.start(port: 48234)
         try disabled.start(port: 48235)
         try await Task.sleep(nanoseconds: 350_000_000)
-        try await testListenerRecovery(device("Listener recovery"), occupiedPort: 48233)
+        try await testListenerRecovery(device("Listener recovery"), occupiedPort: 48233, visiblePeer: hub.me.peer)
         let lanCard = try PairingCard(hub.me.peer, addresses: ["127.0.0.1:48233"])
         hub.offerPairing(lanCard)
         let lanAddress = NWEndpoint.hostPort(host: "127.0.0.1", port: 48233)

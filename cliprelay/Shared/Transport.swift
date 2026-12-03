@@ -64,7 +64,9 @@ final class Exchange {
     }
 
     @discardableResult
-    func start(port: UInt16 = 0) throws -> Bool {
+    func start(port: UInt16 = 0, refreshingDiscovery: Bool = false) throws -> Bool {
+        let discoveryEnabled = ClipRelayPreferences.discoveryEnabled
+        guard !refreshingDiscovery || discoveryEnabled else { return false }
         let started = try io.sync {
             guard listener == nil else { return false }
             let preferred = UInt16(me.peer.id.prefix(4), radix: 16) ?? 0
@@ -74,7 +76,10 @@ final class Exchange {
             listener.start(queue: io)
             return true
         }
-        if started, ClipRelayPreferences.discoveryEnabled { discovery.start() }
+        if discoveryEnabled {
+            if started { discovery.start() }
+            else if refreshingDiscovery { discovery.restart() }
+        }
         return started
     }
 
