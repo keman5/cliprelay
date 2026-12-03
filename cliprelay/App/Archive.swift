@@ -237,6 +237,8 @@ extension ClipArchive {
         let scratch = root.appendingPathComponent(UUID().uuidString)
         let source = try Library(scratch.appendingPathComponent("source"))
         let target = try Library(scratch.appendingPathComponent("target"))
+        let peer = try Identity(secret: Data(repeating: 54, count: 32), name: "Backup QA peer").peer
+        try target.devices.pair(peer)
         let clip = Clip(name: "Styled", type: UTType.rtf.identifier, bytes: Data("{\\rtf1 Styled}".utf8), plain: "Styled")
         try source.save(clip, source: "QA")
         try source.pin(clip.id.uuidString)
@@ -259,7 +261,8 @@ extension ClipArchive {
         guard try contents.restore(into: target) == 2,
               try target.phrases.list(code: "xcj") == [phrase],
               try target.clip(clip.id.uuidString).bytes == clip.bytes,
-              try target.history().first?.pinned == true else { throw RelayFailure.invalid }
+              try target.history().first?.pinned == true,
+              try target.deliveries.sharedSends(peer).isEmpty else { throw RelayFailure.invalid }
         var edited = phrase; edited.text = "本机修改"
         try target.phrases.save(edited)
         guard try contents.restore(into: target) == 0,

@@ -992,7 +992,7 @@ enum QA {
         }
         do {
             _ = try library.importArchive([(invalidBatchEntry, "Archive", false), (conflict, "Archive", false)],
-                                          phrases: [phrase], sendToPeers: true)
+                                          phrases: [phrase])
             throw RelayFailure.storage
         } catch RelayFailure.invalid {
             guard try !library.existingHistoryIDs().contains(invalidBatchEntry.id.uuidString),

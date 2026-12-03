@@ -191,14 +191,12 @@ final class Library {
         }
     }
 
-    func importArchive(_ records: [(clip: Clip, source: String, pinned: Bool)], phrases: [SavedPhrase] = [], sendToPeers: Bool = false) throws -> Int {
-        return try database.write {
-            if sendToPeers, try devices.peers().isEmpty { throw RelayFailure.unauthorized }
+    func importArchive(_ records: [(clip: Clip, source: String, pinned: Bool)], phrases: [SavedPhrase] = []) throws -> Int {
+        try database.write {
             var added = try self.phrases.importMissing(phrases)
             for (clip, source, pinned) in records {
                 guard try StoredClip.insertIfNew(clip, source: source, pinned: pinned, origin: .archive, into: database)
                 else { continue }
-                if sendToPeers { try deliveries.enqueueSharedCopies(clip.id.uuidString, allowExisting: false) }
                 added += 1
             }
             try capacity.validateImport()

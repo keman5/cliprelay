@@ -34,9 +34,8 @@ final class DeliveryQueue {
         UNION ALL SELECT clip FROM resend_events JOIN pending ON event=pending.id
         """
 
-    func enqueueSharedCopies(_ id: String, allowExisting: Bool = true) throws {
-        let insert = allowExisting ? "INSERT OR IGNORE" : "INSERT"
-        try database.run("\(insert) INTO share_send SELECT ?, id FROM effective_peers", [.text(id)])
+    func enqueueSharedCopies(_ id: String) throws {
+        try database.run("INSERT OR IGNORE INTO share_send SELECT ?, id FROM effective_peers", [.text(id)])
     }
 
     func prepareSharedCopy(_ id: String, from sender: Identity, to peer: Peer, maxBytes: Int = .max) throws -> Bool {

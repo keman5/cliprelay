@@ -1531,11 +1531,13 @@ enum MacViewCheck {
         var pinned = Clip.text("Old pinned item")
         pinned.date = old.date
         let fresh = Clip.text("Fresh item")
-        _ = try library.importArchive([(old, "QA", false), (pinned, "QA", true), (fresh, "QA", false)], sendToPeers: true)
+        try library.saveCopies([old, pinned, fresh], source: "QA", mode: .sendToPeers)
+        try library.pin(pinned.id.uuidString)
         overrides[key] = 24
         defaults.setVolatileDomain(overrides, forName: domain)
         let ids = try Set(library.history().map(\.id))
-        guard ids == [pinned.id.uuidString, fresh.id.uuidString] else { throw RelayFailure.invalid }
+        guard ids == [pinned.id.uuidString, fresh.id.uuidString],
+              try Set(library.deliveries.sharedSends(peer)) == ids else { throw RelayFailure.invalid }
 
         let receipt = TerminalReceipt(id: UUID(), clip: fresh.id, digest: "qa")
         let wire = Data([1, 2, 3])
