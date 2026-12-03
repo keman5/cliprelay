@@ -6,6 +6,7 @@ usage() {
 Usage: scripts/build.sh [--mac-only | --simulator | --device <UDID>]
        scripts/build.sh --app-store <ios|macos>
        scripts/build.sh --storage-qa
+       scripts/build.sh --network-qa [--hub-history]
        scripts/build.sh --ios-build-qa
 
 The default builds ClipRelay and replaces /Applications/ClipRelay.app.
@@ -38,6 +39,12 @@ case "$mode" in
       exit 2
     fi
     device=$2
+    ;;
+  --network-qa)
+    if [[ $# -gt 2 || ( $# -eq 2 && "${2:-}" != --hub-history ) ]]; then
+      usage >&2
+      exit 2
+    fi
     ;;
   ''|--mac-only|--simulator|--prepare|--storage-qa|--ios-build-qa|--mac-view-qa|--keyboard-setup-qa|--history-ui-qa|--safari-link-qa)
     ;;
@@ -199,9 +206,12 @@ if [[ "$mode" == --ios-build-qa ]]; then
   echo "PASS iOS app, keyboard and share targets built with matching App Group and Bonjour settings"
   exit
 fi
-if [[ "$mode" == --storage-qa ]]; then
-  build_target storage-qa ClipRelayMac 'platform=macOS' CODE_SIGNING_ALLOWED=NO
-  exec "$build_root/storage-qa/Build/Products/Debug/ClipRelay.app/Contents/MacOS/ClipRelay" --storage-qa
+if [[ "$mode" == --storage-qa || "$mode" == --network-qa ]]; then
+  build_target mac-qa ClipRelayMac 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+  if [[ "$mode" == --network-qa && "${2:-}" == --hub-history ]]; then
+    set -- "$@" -mac.lanDiscovery NO
+  fi
+  exec "$build_root/mac-qa/Build/Products/Debug/ClipRelay.app/Contents/MacOS/ClipRelay" "$@"
 fi
 build_target mac ClipRelayMac 'platform=macOS' CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='Apple Development'
 app="$build_root/mac/Build/Products/Debug/ClipRelay.app"
