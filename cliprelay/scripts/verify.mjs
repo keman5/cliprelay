@@ -12,11 +12,15 @@ const id='cc.macseek.cliprelay';
 const container=simctl('get_app_container',sim,id,'data');
 const mac=mkdtempSync(join(tmpdir(),'cliprelay-qa-'));
 const ios=join(container,'Documents','relay-qa');
+let proc;
 const wait=async(file,dir) => {
   for(let i=0; i<600; i++) {
     if(existsSync(join(dir,file))) return readFileSync(join(dir,file),'utf8');
     const terminal=join(dir,'result');
     if(existsSync(terminal)) throw Error(readFileSync(terminal,'utf8'));
+    if (dir === mac && (proc.exitCode !== null || proc.signalCode !== null)) {
+      throw new Error(`Mac QA exited with ${proc.signalCode ?? `status ${proc.exitCode}`} before writing ${file}`);
+    }
     await new Promise(r=>setTimeout(r,250));
   }
   throw Error('Timeout waiting for '+file+' in '+dir);
@@ -24,7 +28,6 @@ const wait=async(file,dir) => {
 const localOnly = process.argv.includes('--local-only');
 const duplexOnly = process.argv.includes('--duplex-only');
 const mode = localOnly ? '1' : '0';
-let proc;
 try {
   try{execFileSync('xcrun',['simctl','terminate',sim,id],{stdio:'ignore'})}catch{}
   rmSync(ios,{recursive:true,force:true});
@@ -37,6 +40,10 @@ try {
   }
   const duplex = duplexOnly ? '1' : '0';
   proc=spawn(process.env.CLIPRELAY_QA_MAC_BINARY ?? '/Applications/ClipRelay.app/Contents/MacOS/ClipRelay',['--relay-qa'],{env:{...process.env,CLIPRELAY_QA_DIR:mac,CLIPRELAY_QA_LOCAL_ONLY:mode,CLIPRELAY_QA_DUPLEX_ONLY:duplex},stdio:'ignore'});
+  await new Promise((resolve, reject) => {
+    proc.once('spawn', resolve);
+    proc.once('error', error => reject(new Error('Unable to start the Mac QA process', { cause: error })));
+  });
   process.env.SIMCTL_CHILD_CLIPRELAY_QA_LOCAL_ONLY = mode;
   process.env.SIMCTL_CHILD_CLIPRELAY_QA_DUPLEX_ONLY = duplex;
   simctl('launch',sim,id,'--relay-qa');
@@ -60,7 +67,7 @@ try {
     assert.match(result,/^PASS /);
   }
 } finally {
-  if(proc?.exitCode===null) proc.kill();
+  if (proc?.pid && proc.exitCode === null && proc.signalCode === null) proc.kill();
   try{simctl('terminate',sim,id)}catch{}
   rmSync(mac,{recursive:true,force:true});
   rmSync(ios,{recursive:true,force:true});
