@@ -1,6 +1,6 @@
 # 随贴 · ClipRelay
 
-这是独立的 macOS 菜单栏应用、iOS 应用、键盘和分享扩展。原有 ClipNote 网页继续使用自己的账号和数据库。随贴以设备密钥建立信任，同网传输无需注册账号。
+随贴提供 macOS 菜单栏应用、iOS 应用、键盘和分享扩展。随贴以设备密钥建立信任，同网传输无需注册账号。
 
 ## 在本机试用
 
@@ -43,13 +43,12 @@
 ```sh
 scripts/build.sh
 node cliprelay/scripts/verify.mjs
-node cliprelay/scripts/verify-cloud.mjs
 scripts/build.sh --storage-qa
-cliprelay/build.sh --mac-view-qa
-cliprelay/build.sh --history-ui-qa
+scripts/build.sh --mac-view-qa
+scripts/build.sh --history-ui-qa
 ```
 
-`node cliprelay/scripts/verify-cloud.mjs --local` 会启动本地中继，使用临时 R2 和随机令牌运行同一组检查。CI 使用这个入口。
+在仓库根目录运行 `npm ci` 安装中继所需的 Wrangler。 `npm test` 运行中继单元测试，`node cliprelay/scripts/verify-cloud.mjs --local` 使用临时 R2 和随机令牌运行回归。两条命令都已接入 CI。省略 `--local` 可验证线上测试中继，需要本机凭据。
 
 构建脚本默认更新构建号、验证签名并替换本机 `/Applications/ClipRelay.app`。需要同时安装到专用模拟器 `ClipRelay-QA` 时，运行 `scripts/build.sh --simulator`。可用 `CLIPRELAY_SIM` 指定已有的模拟器。传输测试使用临时密钥、专用数据库和合成内容。自动测试会输出本次直连使用 Bonjour 还是模拟器回环。
 
@@ -66,7 +65,7 @@ cliprelay/build.sh --history-ui-qa
 "${CLIPRELAY_BUILD_ROOT:-$HOME/Library/Caches/ClipRelayBuild}/mac/Build/Products/Debug/ClipRelay.app/Contents/MacOS/ClipRelay" --network-qa --hub-history
 ```
 
-重新部署测试中继使用 `cliprelay/cloud/deploy.sh`，它复用本机凭据。完整设计和后续范围见 [项目设计](../docs/clipnote-device-clipboard-design.md)。
+重新部署测试中继使用 `cliprelay/cloud/deploy.sh`，它复用本机凭据。早期设计见 [项目设计](../docs/cliprelay-device-clipboard-design.md)。
 
 ## App Store 本地打包
 

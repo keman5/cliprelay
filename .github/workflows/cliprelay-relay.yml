@@ -1,4 +1,4 @@
-name: ClipNote checks
+name: ClipRelay relay checks
 
 on:
   push:
@@ -15,6 +15,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm audit --audit-level=high
-      - run: bash build.sh
-      - run: node scripts/verify-web.mjs --api-only
+      - run: npm test
       - run: node cliprelay/scripts/verify-cloud.mjs --local

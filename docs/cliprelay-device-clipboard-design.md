@@ -1,6 +1,6 @@
 # 随贴（ClipRelay）iOS 与 macOS 剪贴板项目设计
 
-状态：**编码前评审稿 v0.3，2026-11-18**。首发交付独立的 iOS 和 macOS 两端，以及可选的自建云端中继。评审依据为用户提供的七张截图、ClipNote 现有 Worker、AuvCast `583b1da` 的源码及文末平台文档。文中的容量、时延、设备数及系统版本均为拟定值，尚待实测。
+状态：**编码前评审稿 v0.3，2026-11-18**。首发交付独立的 iOS 和 macOS 两端，以及可选的自建云端中继。评审依据为用户提供的七张截图、AuvCast `583b1da` 的源码及文末平台文档。文中的容量、时延、设备数及系统版本均为拟定值，尚待实测。
 
 **用一条完整路径理解产品。** 在办公室 Mac A 复制富文本，iPhone 切入随贴 后从同网 A 取得记录。回家打开 Mac B，B 可从开启的云端补收密文；iPhone 随后可从家中 B 实时取回原件。两台 Mac 都能承担中枢职责。云端关闭时，只要存在连续可达的已配对 Mac 链路，设备仍可接力转发；链路断开则排队，界面显示最后一次持久化的位置。
 
@@ -10,7 +10,7 @@
 |---|---|
 | 随贴（ClipRelay）iOS 版 | 主 App 管理完整历史、设备、配对、云端、导出和隐私设置。键盘扩展默认打开剪贴板，提供基础中英文 26 键。分享扩展负责从其他 App 收取图片、文件和可识别的富文本。 |
 | 随贴（ClipRelay）macOS 版 | 从 AuvCast 剥离出的独立菜单栏 App，包含剪贴板历史、预览、复制和回贴、迁移和备份。内置局域网中枢，管理设备身份、授权和补收。 |
-| 可选云端中继 | 用户可关闭，或配置自己的 Cloudflare 中继。它负责密文保存和短期转发。既有 ClipNote 网页的账号和历史仍走独立的数据链路。 |
+| 可选云端中继 | 用户可关闭，或配置自己的 Cloudflare 中继。它负责密文保存和短期转发。 |
 
 建议起步支持 iOS 17+ 和 macOS 14+，以 AuvCast 的 macOS 14 基线及 Apple SDK 真机验证结果定案。两端首发均须支持至少 7 种界面语言，并提供浅色和深色外观。Android、Windows、九宫格、语音、手写、滑行输入、AI 和云端候选留在后续范围。首发支持一组多台 Mac 和多台 iOS 设备。设备身份与 IP、主机名、当前中枢均无关；换网、重启和更换服务节点均保留配对。
 
@@ -135,7 +135,7 @@ Mac B 入组后可以选择「将此 Mac 用作中枢」，由管理员签发服
 
 协议最小接口以 `/v1` 版本前缀组织，包含配对房间与确认（可由中枢或云端传递，入组由管理员最终签发）、取签名成员清单、提交事件、分页取增量、上传／下载分块、取快照及健康检查。组、成员、附件和操作 ID 都作为不透明标识，逐请求验权；签名证明绑定方法、路径、请求摘要及防重放值，或由相同设备身份换取短期会话。已提交的对象与同一个 `operationID` 重试幂等，同 ID 不同摘要返回冲突。同步状态区分「已保存在本机」「待发」「已到中枢／云端」「已在此设备可用」「附件已过期」。中枢 ACK 或中继 ACK 只表示该站持久化，不宣称其他设备已接收。
 
-Cloudflare 方案建议独立部署。Worker 做协议入口、设备请求认证、限流与密文流式转发。每组一个 Durable Object，维护由当前管理员签署的成员版本、序列、去重和到期索引。私有 R2 存密文，不挂公开桶，不把附件写入 D1。至少限制请求体、设备速率、组配额、暂存期和对象权限。对象先暂存并校验提交条件，再发布队列事件，失败或超时清理孤儿；有效期内可重复拉取，不能因首台设备确认就回收。首发由 Worker 中转已授权的流式上传／下载，性能不足再考虑短期预签名 URL。配置板至少有「关闭云端」「自己的 Worker 地址」「连接测试」，展示加密状态、过期和额度。中继由 Mac 首次登记组及根公钥，登记使用部署者生成的一次性凭据；iOS 根据中枢签名配置接入。建议独立 Wrangler 配置与存储，不复用网站会话 Cookie。
+Cloudflare 方案建议独立部署。Worker 做协议入口、设备请求认证、限流与密文流式转发。每组一个 Durable Object，维护由当前管理员签署的成员版本、序列、去重和到期索引。私有 R2 存密文，不挂公开桶，不把附件写入 D1。至少限制请求体、设备速率、组配额、暂存期和对象权限。对象先暂存并校验提交条件，再发布队列事件，失败或超时清理孤儿；有效期内可重复拉取，不能因首台设备确认就回收。首发由 Worker 中转已授权的流式上传／下载，性能不足再考虑短期预签名 URL。配置板至少有「关闭云端」「自己的 Worker 地址」「连接测试」，展示加密状态、过期和额度。中继由 Mac 首次登记组及根公钥，登记使用部署者生成的一次性凭据；iOS 根据中枢签名配置接入。使用独立的 Wrangler 配置与存储。
 
 ### 7.1 多 Mac 的发现、接力和带宽
 
@@ -234,5 +234,5 @@ Cloudflare 方案建议独立部署。Worker 做协议入口、设备请求认�
 
 - Apple：[自定义键盘开放访问](https://developer.apple.com/documentation/uikit/configuring-open-access-for-a-custom-keyboard)、[输入代理](https://developer.apple.com/documentation/uikit/uitextdocumentproxy)、[系统粘贴控件](https://developer.apple.com/documentation/uikit/uipastecontrol)、[局域网隐私](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)、[App Store 扩展规则](https://developer.apple.com/app-store/review/guidelines/#extensions)、[String Catalog](https://developer.apple.com/documentation/xcode/localizing-and-varying-text-with-a-string-catalog)。
 - 密码和中继：[CryptoKit HPKE](https://developer.apple.com/documentation/cryptokit/hpke)、[RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html)、[Cloudflare Durable Objects 限制](https://developers.cloudflare.com/durable-objects/platform/limits/)、[R2 预签名 URL](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)。
-- 本项目：[ClipNote Worker 配置](../wrangler.jsonc)。AuvCast 的 `ContentSources.swift`、`ClipboardHistoryWindowController.swift`、`ClipboardArchive.swift`、`RayonRepository.swift`、`Localization.swift` 位于本机 AuvCast 仓库 `Sources/Rayon`。
+- 本项目：[随贴中继配置](../cliprelay/cloud/wrangler.jsonc)。AuvCast 的 `ContentSources.swift`、`ClipboardHistoryWindowController.swift`、`ClipboardArchive.swift`、`RayonRepository.swift`、`Localization.swift` 位于本机 AuvCast 仓库 `Sources/Rayon`。
 - 短码握手候选：[RFC 9382，SPAKE2](https://www.rfc-editor.org/rfc/rfc9382.html)。多 Mac 组拓扑、可转移管理员和缓存水位属于本项目的设计选择。
