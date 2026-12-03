@@ -29,6 +29,7 @@ enum MacViewCheck {
             NSImage(systemSymbolName: $0.symbol, accessibilityDescription: $0.title) != nil
         }) else { throw RelayFailure.invalid }
         try checkHistorySourceIcons()
+        try checkHistoryTypeFilter()
         try checkClipboard(model, in: root)
         try checkComposerPaste(in: root.appendingPathComponent("composer"))
         try checkAutomaticSync(model)
@@ -126,6 +127,24 @@ enum MacViewCheck {
               MacHistorySources.confirmedDevice(in: [unnamed]) == nil
         else { throw RelayFailure.invalid }
         print("PASS Mac history uses confirmed device types and keeps legacy peer grouping")
+    }
+
+    private static func checkHistoryTypeFilter() throws {
+        let text = Summary(id: "text", name: "Meeting notes", kind: "Text", source: "Local", pinned: true)
+        let link = Summary(id: "link", name: "https://example.com", kind: "Text", source: "Local", pinned: false)
+        let code = Summary(id: "code", name: "let value = 42", kind: "Text", source: "Local", pinned: false)
+        let rows = [text, link, code]
+        func matched(_ kinds: Set<HistoryKind>, pinnedOnly: Bool = false) -> [String] {
+            rows.filter { $0.matchesHistoryFilter(kinds: kinds, pinnedOnly: pinnedOnly) }.map(\.id)
+        }
+        guard matched([]) == ["text", "link", "code"],
+              matched([], pinnedOnly: true) == ["text"],
+              matched([.link]) == ["link"],
+              matched([.link], pinnedOnly: true).isEmpty,
+              matched([.text, .code]) == ["text", "code"],
+              matched([.text, .code], pinnedOnly: true) == ["text"]
+        else { throw RelayFailure.invalid }
+        print("PASS history type selection combines with pinned-only filtering")
     }
 
     @MainActor private static func checkMenuImage(in root: URL, window: NSWindow) throws {

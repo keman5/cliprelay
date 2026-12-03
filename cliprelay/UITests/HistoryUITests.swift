@@ -523,12 +523,36 @@ final class HistoryUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--history-ui-qa", "--fixture-history", "-AppleLanguages", "(en)", "-setupGuide.dismissed", "YES", "-ui.language", "en"]
         app.launch()
-        app.buttons["Filter"].tap()
+        let filter = app.buttons["Filter"]
+        let done = app.buttons["Done"]
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.row.'"))
+        let meeting = clipboardRows(in: app, startingWith: "项目会议纪要").firstMatch
+        let snippet = clipboardRows(in: app, startingWith: "let accent").firstMatch
+        let link = clipboardRows(in: app, startingWith: "https://developer.apple.com/design").firstMatch
+        filter.tap()
         let code = app.switches["Code"]
         XCTAssertTrue(code.waitForExistence(timeout: 3))
+        let text = app.switches["Text"]
+        let pinned = app.switches["Pinned"]
         code.switches.firstMatch.tap()
-        app.buttons["Done"].tap()
-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.row.'"))
+        text.switches.firstMatch.tap()
+        done.tap()
+        XCTAssertTrue(meeting.exists)
+        XCTAssertTrue(snippet.exists)
+        XCTAssertFalse(link.exists)
+
+        filter.tap()
+        pinned.switches.firstMatch.tap()
+        done.tap()
+        XCTAssertTrue(meeting.exists)
+        XCTAssertFalse(snippet.exists)
+        XCTAssertEqual(rows.count, 1)
+
+        filter.tap()
+        pinned.switches.firstMatch.tap()
+        text.switches.firstMatch.tap()
+        done.tap()
+        XCTAssertTrue(snippet.exists)
         XCTAssertEqual(rows.count, 1)
         app.buttons["Select"].tap()
         rows.firstMatch.tap()

@@ -102,7 +102,7 @@ struct MacHistory: View {
     @State private var history = MacHistorySession()
     @State private var matches: (request: MacHistorySearch, rows: [Summary])?
     @State private var search = MacHistorySearch()
-    @State private var kinds: Set<MacClipKind> = []
+    @State private var kinds: Set<HistoryKind> = []
     @State private var pinnedOnly = false
     @State private var sources: Set<MacHistorySource> = []
     @State private var selection: String?
@@ -120,11 +120,9 @@ struct MacHistory: View {
     private func rows(using origins: MacHistorySources) -> [Summary] {
         let found = matches?.request.query == query ? matches?.rows ?? [] : []
         return (query.isEmpty ? all : found).filter {
-            matchesKind($0) && (sources.isEmpty || sources.contains(origins.source(for: $0)))
+            $0.matchesHistoryFilter(kinds: kinds, pinnedOnly: pinnedOnly)
+                && (sources.isEmpty || sources.contains(origins.source(for: $0)))
         }
-    }
-    private func matchesKind(_ row: Summary) -> Bool {
-        (kinds.isEmpty || kinds.contains(row.macKind)) && (!pinnedOnly || row.pinned)
     }
     var body: some View {
         let origins = MacHistorySources(rows: all, peers: model.peers)
@@ -247,7 +245,7 @@ struct MacHistory: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     if target == .kind {
-                        ForEach(MacClipKind.allCases) { kind in
+                        ForEach(HistoryKind.allCases) { kind in
                             filterOption(kind.title, symbol: kind.symbol, value: kind, picks: $kinds)
                         }
                         Toggle(isOn: $pinnedOnly) {
@@ -345,7 +343,7 @@ struct MacHistory: View {
             MacClipTile(row: row)
             VStack(alignment: .leading, spacing: 4) {
                 Text(masked ? "••••••••" : row.name)
-                    .font(.system(size: 13, design: row.macKind == .code ? .monospaced : .default))
+                    .font(.system(size: 13, design: row.historyKind == .code ? .monospaced : .default))
                     .foregroundStyle(palette.text).lineLimit(1)
                 HStack(spacing: 5) {
                     ClipSourceDeviceIcon(row: row)
@@ -455,10 +453,10 @@ struct MacClipTile: View {
     var compact = false
     @State private var preview: (id: String, image: CGImage)?
 
-    private var previewID: String? { row.macKind == .image && imageLibrary != nil ? row.id : nil }
+    private var previewID: String? { row.historyKind == .image && imageLibrary != nil ? row.id : nil }
 
     var body: some View {
-        let kind = row.macKind
+        let kind = row.historyKind
         Group {
             if let preview, preview.id == previewID {
                 Image(decorative: preview.image, scale: 1)
@@ -797,7 +795,7 @@ struct MacClipDetail: View {
         .task(id: row.id) {
             thumbnail = nil
             clip = try? model.storedClip(row.id)
-            if let library = model.library, row.macKind == .image {
+            if let library = model.library, row.historyKind == .image {
                 thumbnail = await ClipAttachment.load(row.id, from: library.databaseURL)?.thumbnail
             }
         }
@@ -841,12 +839,12 @@ struct MacClipDetail: View {
                 Text("••••••••").accessibilityLabel("Masked")
             } else if let thumbnail {
                 Image(decorative: thumbnail, scale: 1).resizable().scaledToFit().accessibilityLabel(row.name)
-            } else if row.macKind == .link, let url = URL(string: clip?.text ?? row.name),
+            } else if row.historyKind == .link, let url = URL(string: clip?.text ?? row.name),
                       ["https", "http"].contains(url.scheme ?? ""), url.host != nil {
                 Link(clip?.text ?? row.name, destination: url).foregroundStyle(palette.accent).textSelection(.enabled)
             } else {
                 Text(clip?.text ?? row.name)
-                    .font(.system(size: 13, design: row.macKind == .code ? .monospaced : .default)).textSelection(.enabled)
+                    .font(.system(size: 13, design: row.historyKind == .code ? .monospaced : .default)).textSelection(.enabled)
             }
         }
         .padding(11)

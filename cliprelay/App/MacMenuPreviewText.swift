@@ -17,7 +17,7 @@ enum MacMenuPreviewText {
     }
 
     static func titleFont(for row: Summary) -> Font {
-        .system(size: row.macKind == .code ? 12 : 13, design: row.macKind == .code ? .monospaced : .default)
+        .system(size: row.historyKind == .code ? 12 : 13, design: row.historyKind == .code ? .monospaced : .default)
     }
 
     static func content(for clip: Clip, row: Summary, titleWidth: CGFloat,
@@ -67,9 +67,9 @@ enum MacMenuPreviewText {
                 result.font = .system(size: 13, design: .monospaced)
             } else {
                 result = AttributedString(excerpt)
-                if row.macKind == .code || sourceExtensions.contains(ext) {
+                if row.historyKind == .code || sourceExtensions.contains(ext) {
                     result.font = .system(size: 13, design: .monospaced)
-                } else if row.macKind == .link {
+                } else if row.historyKind == .link {
                     result.foregroundColor = tint
                     result.underlineStyle = .single
                 }
@@ -82,7 +82,7 @@ enum MacMenuPreviewText {
     private static func titleOverflows(_ row: Summary, width: CGFloat) -> Bool {
         guard width > 0 else { return false }
         if row.name.contains(where: \.isNewline) { return true }
-        let font = row.macKind == .code ? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular) : NSFont.systemFont(ofSize: 13)
+        let font = row.historyKind == .code ? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular) : NSFont.systemFont(ofSize: 13)
         return (row.name as NSString).size(withAttributes: [.font: font]).width > width
     }
 

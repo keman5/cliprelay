@@ -2,7 +2,7 @@ import LocalAuthentication
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum MacClipKind: String, CaseIterable, Identifiable {
+enum HistoryKind: String, CaseIterable, Identifiable {
     case text, link, code, image, document, pdf, archive
     var id: Self { self }
     var title: String {
@@ -63,7 +63,11 @@ struct ClipSourceDeviceIcon: View {
 }
 
 extension Summary {
-    var macKind: MacClipKind {
+    func matchesHistoryFilter(kinds: Set<HistoryKind>, pinnedOnly: Bool) -> Bool {
+        (!pinnedOnly || pinned) && (kinds.isEmpty || kinds.contains(historyKind))
+    }
+
+    var historyKind: HistoryKind {
         if kind == "Image" { return .image }
         if kind == "File" {
             let ext = (name as NSString).pathExtension.lowercased()

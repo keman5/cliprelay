@@ -8,9 +8,9 @@ struct PhoneHistory: View {
     @State private var query = ""
     @State private var found: [Summary] = []
     @State private var searching = false
-    @State private var kinds: Set<MacClipKind> = []
+    @State private var kinds: Set<HistoryKind> = []
     @State private var sources: Set<String> = []
-    @State private var pinned = false
+    @State private var pinnedOnly = false
     @State private var selecting = false
     @State private var checked: Set<String> = []
     @State private var draft = ""
@@ -30,8 +30,8 @@ struct PhoneHistory: View {
     private var visible: [Summary] {
         let knownNames = peerNames
         return found.filter { row in
-            (!pinned || row.pinned) && (kinds.isEmpty || kinds.contains(row.macKind)) &&
-            (sources.isEmpty || sources.contains(row.receivedPeerName(knownPeerNames: knownNames) ?? ""))
+            row.matchesHistoryFilter(kinds: kinds, pinnedOnly: pinnedOnly)
+                && (sources.isEmpty || sources.contains(row.receivedPeerName(knownPeerNames: knownNames) ?? ""))
         }
     }
 
@@ -79,14 +79,14 @@ struct PhoneHistory: View {
                     ProgressView("Searching…")
                 } else if visible.isEmpty {
                     ContentUnavailableView {
-                        Label(found.isEmpty && query.isEmpty && !pinned && kinds.isEmpty && sources.isEmpty ? "No clipboard history" : "No matching items", systemImage: "list.clipboard")
+                        Label(found.isEmpty && query.isEmpty && !pinnedOnly && kinds.isEmpty && sources.isEmpty ? "No clipboard history" : "No matching items", systemImage: "list.clipboard")
                     }
                 } else {
                     ForEach(visible) { item in record(item) }
                 }
             } header: {
                 HStack {
-                    Text(pinned ? "Pinned" : "Recent")
+                    Text(pinnedOnly ? "Pinned" : "Recent")
                     Spacer()
                     Text(visible.count, format: .number).monospacedDigit()
                 }
@@ -120,7 +120,7 @@ struct PhoneHistory: View {
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { filters = true } label: {
-                    Image(systemName: pinned || !kinds.isEmpty || !sources.isEmpty ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    Image(systemName: pinnedOnly || !kinds.isEmpty || !sources.isEmpty ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                 }.accessibilityLabel("Filter")
                 Button(selecting ? "Done" : "Select") { selecting.toggle(); checked.removeAll() }
             }
@@ -158,9 +158,9 @@ struct PhoneHistory: View {
         .sheet(isPresented: $filters) {
             NavigationStack {
                 Form {
-                    Toggle("Pinned", isOn: $pinned)
+                    Toggle("Pinned", isOn: $pinnedOnly)
                     Section("Filter by type") {
-                        ForEach(MacClipKind.allCases) { kind in
+                        ForEach(HistoryKind.allCases) { kind in
                             Toggle(kind.title, isOn: Binding(get: { kinds.contains(kind) }, set: { on in
                                 if on { kinds.insert(kind) } else { kinds.remove(kind) }
                             }))
@@ -174,7 +174,7 @@ struct PhoneHistory: View {
                                    }))
                         }
                     }
-                    Button("Clear all filters") { pinned = false; kinds = []; sources = [] }
+                    Button("Clear all filters") { pinnedOnly = false; kinds = []; sources = [] }
                 }.navigationTitle("Filter").toolbar { Button("Done") { filters = false } }
             }.presentationDetents([.medium, .large])
         }
@@ -291,10 +291,10 @@ private struct PhoneTile: View {
             if let image = attachment?.thumbnail {
                 Image(decorative: image, scale: 1).resizable().scaledToFill()
             } else {
-                Image(systemName: row.macKind.symbol).foregroundStyle(row.macKind.color)
+                Image(systemName: row.historyKind.symbol).foregroundStyle(row.historyKind.color)
             }
         }.font(.subheadline).frame(width: 28, height: 28)
-        .background(row.macKind.color.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
+        .background(row.historyKind.color.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
         .clipShape(RoundedRectangle(cornerRadius: 7)).accessibilityHidden(true)
         .task(id: row.id) {
             guard row.kind == "Image", let library else { return }
@@ -363,15 +363,15 @@ private struct PhoneDetail: View {
                         if let text = clip.text {
                             if HistoryPrivacy.masksDetail(text, codes: codes) {
                                 Text("••••••").accessibilityLabel("Masked")
-                            } else if row.macKind == .link, let url = URL(string: text),
+                            } else if row.historyKind == .link, let url = URL(string: text),
                                       ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {
                                 Link(text, destination: url)
                             } else {
-                                Text(text).font(row.macKind == .code ? .body.monospaced() : .body).textSelection(.enabled)
+                                Text(text).font(row.historyKind == .code ? .body.monospaced() : .body).textSelection(.enabled)
                             }
                         } else if let image = previewImage {
                             Image(decorative: image, scale: 1).resizable().scaledToFit().accessibilityLabel("Image")
-                        } else { Label(row.name, systemImage: row.macKind.symbol) }
+                        } else { Label(row.name, systemImage: row.historyKind.symbol) }
                         LabeledContent("Source") {
                             HStack(spacing: 5) {
                                 ClipSourceDeviceIcon(row: row)

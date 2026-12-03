@@ -15,7 +15,7 @@ struct MenuContent: View {
     var copyItem: ((Summary) -> Bool)? = nil
     var pasteboard: NSPasteboard = .general
     var height: CGFloat? = Self.size.height
-    @State private var kind: MacClipKind?
+    @State private var kind: HistoryKind?
     @State private var pinnedOnly = false
     @State private var search = MacHistorySearch()
     @State private var matches: (request: MacHistorySearch, rows: [Summary])?
@@ -147,7 +147,7 @@ struct MenuContent: View {
                 Spacer()
                 Menu {
                     Button("All types") { kind = nil }
-                    ForEach(MacClipKind.allCases) { option in
+                    ForEach(HistoryKind.allCases) { option in
                         Button(option.title) { kind = option }
                     }
                 } label: {
@@ -387,8 +387,9 @@ struct MenuContent: View {
     private var records: [Summary] {
         let found = matches?.request.query == search.query ? matches?.rows ?? [] : []
         let rows = search.query.isEmpty ? session.rows : found
+        let kinds: Set<HistoryKind> = kind.map { [$0] } ?? []
         return rows
-            .filter { (!pinnedOnly || $0.pinned) && (kind == nil || $0.macKind == kind) }
+            .filter { $0.matchesHistoryFilter(kinds: kinds, pinnedOnly: pinnedOnly) }
             .sorted { $0.historyRank > $1.historyRank }
     }
 

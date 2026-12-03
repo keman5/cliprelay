@@ -60,7 +60,7 @@ struct MacMenuPreview: View {
             .task {
                 do { try await Task.sleep(for: .milliseconds(90)) }
                 catch { return }
-                if summary.macKind == .image {
+                if summary.historyKind == .image {
                     let result = await ClipAttachment.load(summary.id, from: library.databaseURL, thumbnailLimit: 1440)?.thumbnail
                     if !Task.isCancelled { image = result }
                 } else {
