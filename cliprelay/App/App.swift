@@ -112,18 +112,14 @@ import Network
             transfer = x
             x.onEvent = { [weak self] event in self?.handleTransferEvent(event) }
             reload()
-            x.discovery.didDiscover = { [weak self, weak x] services in
-                guard let self else { return }
-                let discovered = self.peers.filter { services.contains($0.service) }
-                guard !discovered.isEmpty else { return }
+            x.observeOnlinePeers { [weak self, weak x] online in
+                guard let self, let x, self.transfer === x else { return }
                 #if os(iOS)
                 self.retryPhoneSync()
                 #else
-                guard let x, self.macPauseUntil == nil, self.retriesMacSync else { return }
+                guard self.macPauseUntil == nil, self.retriesMacSync else { return }
                 Task {
-                    for peer in discovered {
-                        try? await x.flushCopies(to: peer, cloud: nil)
-                    }
+                    await x.flushLANBacklog(to: online)
                     self.reload()
                 }
                 #endif
@@ -215,7 +211,7 @@ import Network
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
             Task { @MainActor in
-                guard let self, UIApplication.shared.applicationState == .active else { return }
+                guard let self, UIApplication.shared.applicationState == .active, !self.peers.isEmpty else { return }
                 self.refreshPhoneDiscovery()
                 self.retryPhoneSync()
             }
@@ -240,7 +236,7 @@ import Network
     }
 
     private func retryPhoneSync() {
-        guard UIApplication.shared.applicationState == .active, !peers.isEmpty, !ClipRelayPreferences.paused,
+        guard UIApplication.shared.applicationState == .active, !ClipRelayPreferences.paused,
               ClipRelayPreferences.phoneReconnectSync.isEnabled() else { return }
         startQuietSync()
     }

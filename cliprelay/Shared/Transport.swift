@@ -561,10 +561,16 @@ final class Exchange {
         }
     }
 
-    func flushCopies(to peer: Peer, cloud: Cloud?) async throws {
-        try prepareCopies(to: peer)
-        guard transferAllowed() else { return }
-        _ = try await flush(to: peer, cloud: cloud)
+    func flushLANBacklog(to peers: [Peer]) async {
+        for peer in peers {
+            do {
+                try prepareCopies(to: peer)
+                guard transferAllowed() else { return }
+                try await flush(to: peer, cloud: nil)
+            } catch {
+                // The queue retains work for this peer's next sync.
+            }
+        }
     }
 
     func flushCopy(_ id: String, to peer: Peer, cloud: Cloud?, preparingAtMost maxBytes: Int? = nil) async throws {

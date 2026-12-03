@@ -22,7 +22,7 @@ final class LANDiscovery {
     private var phoneInvitations: Set<String> = []
     private var localNetworkDenied = false
 
-    @MainActor var didDiscover: ((Set<String>) -> Void)?
+    @MainActor fileprivate var didDiscover: ((Set<String>) -> Void)?
 
     init(ownService: String) {
         self.ownService = ownService
@@ -127,5 +127,16 @@ final class LANDiscovery {
         }
         self.browser = browser
         browser.start(queue: queue)
+    }
+}
+
+extension Exchange {
+    @MainActor
+    func observeOnlinePeers(_ receive: @escaping @MainActor ([Peer]) -> Void) {
+        discovery.didDiscover = { [weak self] services in
+            guard let self, let peers = try? self.library.devices.peers() else { return }
+            let online = peers.filter { services.contains($0.service) }
+            if !online.isEmpty { receive(online) }
+        }
     }
 }

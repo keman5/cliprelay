@@ -1450,11 +1450,20 @@ enum QA {
         }
         let initial = Clip.text("Waiting before the phone publishes its service")
         try mac.library.saveCopies([initial], source: "QA", mode: .sendToPeers)
-        mac.discovery.didDiscover = { [weak mac] services in
-            guard services.contains(phone.me.peer.service) else { return }
-            Task { [weak mac] in try await mac?.flushCopies(to: phone.me.peer, cloud: nil) }
+        var seen: Set<Peer> = []
+        mac.observeOnlinePeers { [weak mac] online in
+            seen.formUnion(online)
+            Task { [weak mac] in await mac?.flushLANBacklog(to: online) }
         }
         mac.discovery.start()
+        let guestIdentity = try Identity(secret: Curve25519.KeyAgreement.PrivateKey().rawRepresentation, name: "Unpaired discovery device")
+        let guest = Exchange(try Library(mac.library.root.appendingPathComponent("unpaired")), guestIdentity)
+        try guest.start(port: 48244)
+        let discoveryDeadline = ContinuousClock.now + .seconds(5)
+        while !mac.discovery.services.contains(guest.me.peer.service) {
+            guard ContinuousClock.now < discoveryDeadline else { throw RelayFailure.unavailable }
+            try await Task.sleep(for: .milliseconds(25))
+        }
         try phone.start(port: 48242)
         func waitForDelivery(_ clip: Clip) async throws {
             let deadline = ContinuousClock.now + .seconds(5)
@@ -1468,6 +1477,8 @@ enum QA {
             }
         }
         try await waitForDelivery(initial)
+        guard seen == [phone.me.peer] else { throw RelayFailure.invalid }
+        print("PASS online peer notification reports authorized devices only")
         let reopened = Clip.text("Waiting while the phone service remains visible")
         try mac.library.saveCopies([reopened], source: "QA", mode: .sendToPeers)
         phone.announceForeground()
