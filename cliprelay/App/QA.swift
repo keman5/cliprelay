@@ -1046,10 +1046,9 @@ enum QA {
         model.reload()
         guard model.macHistoryRows.first?.id == clip.id.uuidString else { throw RelayFailure.invalid }
         model.startNetworking(port: 48243)
-        try exchange.start(port: occupiedPort)
+        guard try !exchange.start(port: occupiedPort) else { throw RelayFailure.invalid }
         for _ in 0..<100 where exchange.listeningPort != 48243 { try await Task.sleep(for: .milliseconds(30)) }
-        try exchange.start(port: occupiedPort)
-        guard exchange.listeningPort == 48243, model.listenerIssue == nil else {
+        guard try !exchange.start(port: occupiedPort), exchange.listeningPort == 48243, model.listenerIssue == nil else {
             print("FAIL listener recovery fixture did not keep the active port across repeated starts")
             throw RelayFailure.invalid
         }

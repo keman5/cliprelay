@@ -34,7 +34,15 @@ import Network
     private let phoneClipboard = PhoneClipboard()
     private var phoneWiFi: NWPathMonitor?
     #endif
-    var transfer:Exchange?
+    private var exchange: Exchange?
+    var transfer: Exchange? {
+        get { exchange }
+        set {
+            exchange?.listenerChanged = nil
+            exchange = newValue
+            newValue?.listenerChanged = { [weak self] error in self?.updateListenerFeedback(error) }
+        }
+    }
     var library:Library? {transfer?.library}
     #if os(macOS)
     @Published private(set) var macHistoryRows: [Summary] = []
@@ -46,7 +54,7 @@ import Network
     weak var menuController: MacMenuController?
     @Published var shortcutAvailable = false
     @Published var doublePressNeedsPermission = false
-    @Published var listenerIssue: String?
+    @Published private(set) var listenerIssue: String?
     let macCopyConfirmation = PassthroughSubject<String, Never>()
     private var macFeedbackTask: Task<Void, Never>?
     private let macClipboard = MacClipboard()
@@ -242,15 +250,11 @@ import Network
     }
     #endif
     func startNetworking(port: UInt16 = 0) {
-        guard let transfer, !transfer.hasListener else { return }
-        #if os(macOS)
-        listenerIssue = nil
-        #endif
-        transfer.listenerChanged = { [weak self] error in
-            self?.updateListenerFeedback(error)
-        }
-        do { try transfer.start(port: port) }
-        catch { updateListenerFeedback(error) }
+        guard let transfer else { return }
+        do {
+            guard try transfer.start(port: port) else { return }
+            updateListenerFeedback(nil)
+        } catch { updateListenerFeedback(error) }
         #if os(iOS)
         monitorPhoneWiFi()
         #endif

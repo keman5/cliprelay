@@ -45,7 +45,7 @@ final class Exchange {
     }
 
     @MainActor var onEvent: ((Event) -> Void)?
-    var listenerChanged: (@MainActor (NWError?) -> Void)?
+    @MainActor var listenerChanged: ((NWError?) -> Void)?
     init(_ library: Library, _ me: Identity, mode: Mode = .legacy, forwardingAllowed: @escaping () -> Bool = {
         ClipRelayPreferences.lanForwarding.isEnabled(in: .standard)
     }, directoryAllowed: @escaping () -> Bool = {
@@ -63,16 +63,19 @@ final class Exchange {
         DispatchQueue.main.async { [weak self] in self?.onEvent?(event) }
     }
 
-    func start(port: UInt16 = 0) throws {
-        try io.sync {
-            guard listener == nil else { return }
+    @discardableResult
+    func start(port: UInt16 = 0) throws -> Bool {
+        let started = try io.sync {
+            guard listener == nil else { return false }
             let preferred = UInt16(me.peer.id.prefix(4), radix: 16) ?? 0
             let number = port == 0 ? (49_152 + preferred % 16_383) : port
             let listener = try makeListener(port: NWEndpoint.Port(rawValue: number)!)
             self.listener = listener
             listener.start(queue: io)
+            return true
         }
-        if ClipRelayPreferences.discoveryEnabled { discovery.start() }
+        if started, ClipRelayPreferences.discoveryEnabled { discovery.start() }
+        return started
     }
 
     private func makeListener(port: NWEndpoint.Port) throws -> NWListener {
