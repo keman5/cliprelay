@@ -17,8 +17,6 @@ struct MenuContent: View {
     var height: CGFloat? = Self.size.height
     @State private var kind: HistoryKind?
     @State private var pinnedOnly = false
-    @State private var search = MacHistorySearch()
-    @State private var matches: (request: MacHistorySearch, rows: [Summary])?
     @State private var pairing = false
     @State private var selectedID: String?
     @State private var keyboardSelection: (id: String, scrollTarget: String?)?
@@ -73,7 +71,11 @@ struct MenuContent: View {
                                 hoveredID = nil
                                 optionTapKey = nil
                             }
-                            .task(id: search) { [search] in await findMatches(for: search) }
+                            .task(id: session.searchRequest) { [request = session.searchRequest] in
+                                await session.search(request, in: model.library?.root) {
+                                    model.showMacFeedback($0.localizedDescription, at: "menu.search")
+                                }
+                            }
                     }
                 }
             }
@@ -89,10 +91,7 @@ struct MenuContent: View {
             showsKeyboardPreview = false
         })
         .macFeedbackOverlay(pairing ? nil : model.macFeedback)
-        .onReceive(model.$macHistoryRows) {
-            session.update($0)
-            search.revision += 1
-        }
+        .onReceive(model.$macHistoryRows) { session.update($0) }
         .onExitCommand {
             if searching { searching = false }
             else if pairing { pairing = false }
@@ -110,7 +109,7 @@ struct MenuContent: View {
             .fixedSize()
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundStyle(palette.muted)
-                TextField("Search history…", text: $search.query)
+                TextField("Search history…", text: $session.query)
                     .textFieldStyle(.plain)
                     .focused($searching)
                     .font(.system(size: 13))
@@ -184,15 +183,15 @@ struct MenuContent: View {
         let previewID = hovered?.id ?? (showsKeyboardPreview && !searching ? highlighted : nil)
         let preview = menuPreviewsEnabled ? previewRow(in: rows, id: previewID) : nil
         return ScrollView {
-            if rows.isEmpty && (search.query.isEmpty || matches?.request.query == search.query) {
-                Text(search.query.isEmpty && !pinnedOnly && kind == nil ? "No clipboard history" : "No matching items")
+            if rows.isEmpty && !session.isSearching {
+                Text(session.query.isEmpty && !pinnedOnly && kind == nil ? "No clipboard history" : "No matching items")
                     .font(.system(size: 13))
                     .foregroundStyle(palette.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
                     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.line, style: StrokeStyle(dash: [4, 4])) }
                     .padding(14)
-            } else if !search.query.isEmpty && matches?.request.query != search.query {
+            } else if session.isSearching {
                 ProgressView("Searching…").controlSize(.small).padding()
             } else {
                 LazyVStack(spacing: 0) {
@@ -345,7 +344,7 @@ struct MenuContent: View {
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
             guard !searching, editor?.isEditable != true else { return false }
             if !event.isARepeat, MacClipComposer.pasteClipboard(pasteboard, into: model) {
-                search.query = ""
+                session.query = ""
                 pinnedOnly = false
                 kind = nil
                 pasteScrollRequest += 1
@@ -385,29 +384,10 @@ struct MenuContent: View {
     }
 
     private var records: [Summary] {
-        let found = matches?.request.query == search.query ? matches?.rows ?? [] : []
-        let rows = search.query.isEmpty ? session.rows : found
         let kinds: Set<HistoryKind> = kind.map { [$0] } ?? []
-        return rows
+        return session.matchingRows
             .filter { $0.matchesHistoryFilter(kinds: kinds, pinnedOnly: pinnedOnly) }
             .sorted { $0.historyRank > $1.historyRank }
-    }
-
-    private func findMatches(for request: MacHistorySearch) async {
-        guard !Task.isCancelled, search == request else { return }
-        guard !request.query.isEmpty, let root = model.library?.root else {
-            matches = (request, [])
-            return
-        }
-        do {
-            let rows = try await Library.searchHistory(in: root, for: request.query)
-            guard !Task.isCancelled, search == request else { return }
-            matches = (request, session.ordered(rows))
-        } catch {
-            guard !Task.isCancelled, search == request else { return }
-            matches = (request, [])
-            model.showMacFeedback(error.localizedDescription, at: "menu.search")
-        }
     }
 
     private func label(for row: Summary, previewing: Bool) -> some View {

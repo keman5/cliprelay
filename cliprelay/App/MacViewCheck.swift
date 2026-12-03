@@ -747,6 +747,32 @@ enum MacViewCheck {
         try press(kVK_Return)
         guard copied.last == rows[firstUpScroll].id else { throw RelayFailure.invalid }
         print("PASS menu keyboard scrolls three rows ahead in both directions")
+
+        try press(kVK_ANSI_F, characters: "f", modifiers: .command)
+        guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+              let match = rows.first(where: { $0.name == "Menu keyboard fixture 19" }) else {
+            throw RelayFailure.invalid
+        }
+        editor.insertText("fixture 19", replacementRange: editor.selectedRange())
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+        try press(kVK_Escape, characters: "\u{1b}")
+        try press(kVK_Return)
+        guard copied.last == match.id else {
+            print("FAIL menu search did not select the matching row")
+            throw RelayFailure.invalid
+        }
+
+        let replacement = Clip.text("New fixture 19")
+        try library.deleteClips([match.id])
+        try library.save(replacement, source: "QA")
+        model.reload()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+        try press(kVK_Return)
+        guard copied.last == replacement.id.uuidString else {
+            print("FAIL menu search did not refresh results for the same query")
+            throw RelayFailure.invalid
+        }
+        print("PASS menu search filters keyboard actions and refreshes the active query")
     }
 
     @MainActor private static func checkDockVisibility(_ application: NSApplication, shortcuts: MacMenuController,
@@ -1378,7 +1404,7 @@ enum MacViewCheck {
         print("PASS fast upward scroll reaches the top and reverses immediately")
     }
 
-    private static func checkCopyOrder(in root: URL) throws {
+    @MainActor private static func checkCopyOrder(in root: URL) throws {
         let library = try Library(root)
         let first = Clip.text("First")
         let second = Clip.text("Second")
@@ -1389,7 +1415,7 @@ enum MacViewCheck {
                           type: UTType.rtf.identifier)
         guard png.macFormat == "PNG", rtf.macFormat == "RTF" else { throw RelayFailure.invalid }
         _ = try library.saveCopies([first, second], source: "Local")
-        var history = MacHistorySession()
+        let history = MacHistorySession()
         history.update(try library.history())
         let initialDate = history.rows.last?.macDisplayDate
         try library.useClip(first.id.uuidString) { _ in }
@@ -1402,7 +1428,7 @@ enum MacViewCheck {
             print("FAIL copying changed the visible history order or timestamp")
             throw RelayFailure.invalid
         }
-        var reopened = MacHistorySession()
+        let reopened = MacHistorySession()
         reopened.update(stored)
         guard reopened.rows.first?.id == first.id.uuidString,
               reopened.rows.first?.lastCopied == stored.first?.lastCopied else { throw RelayFailure.invalid }

@@ -4,33 +4,6 @@ import Carbon
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct MacHistorySession {
-    private(set) var rows: [Summary] = []
-
-    mutating func update(_ latest: [Summary]) {
-        rows = ordered(latest)
-    }
-
-    func ordered(_ latest: [Summary]) -> [Summary] {
-        let previous = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
-        return latest.map { latestRow in
-            guard let old = previous[latestRow.id] else { return latestRow }
-            var row = latestRow
-            row.historyRank = old.historyRank
-            row.lastCopied = old.lastCopied
-            return row
-        }.sorted { first, second in
-            if first.pinned != second.pinned { return first.pinned }
-            return first.historyRank > second.historyRank
-        }
-    }
-}
-
-struct MacHistorySearch: Equatable {
-    var query = ""
-    var revision = 0
-}
-
 enum MacHistorySource: Hashable {
     case thisMac
     case peer(String, SourceDevice?)
@@ -100,8 +73,6 @@ struct MacHistory: View {
     @AppStorage(ClipRelayPreferences.macMaskSensitive) private var maskSensitive: Bool
     @AppStorage(ClipRelayPreferences.macMaskCodes) private var maskCodes: Bool
     @State private var history = MacHistorySession()
-    @State private var matches: (request: MacHistorySearch, rows: [Summary])?
-    @State private var search = MacHistorySearch()
     @State private var kinds: Set<HistoryKind> = []
     @State private var pinnedOnly = false
     @State private var sources: Set<MacHistorySource> = []
@@ -116,10 +87,9 @@ struct MacHistory: View {
     private enum Filter { case kind, source }
     private var palette: MacPalette { MacPalette(scheme) }
     private var all: [Summary] { history.rows }
-    private var query: String { search.query }
+    private var query: String { history.query }
     private func rows(using origins: MacHistorySources) -> [Summary] {
-        let found = matches?.request.query == query ? matches?.rows ?? [] : []
-        return (query.isEmpty ? all : found).filter {
+        history.matchingRows.filter {
             $0.matchesHistoryFilter(kinds: kinds, pinnedOnly: pinnedOnly)
                 && (sources.isEmpty || sources.contains(origins.source(for: $0)))
         }
@@ -154,8 +124,12 @@ struct MacHistory: View {
             .background(palette.surface)
         }
         .onReceive(model.$macHistoryRows) { reload($0) }
-        .onDisappear { history = MacHistorySession() }
-        .task(id: search) { [search] in await findMatches(for: search) }
+        .onDisappear { history.resetOrdering() }
+        .task(id: history.searchRequest) { [request = history.searchRequest] in
+            await history.search(request, in: model.library?.root) {
+                model.showMacFeedback($0.localizedDescription, at: "history.search")
+            }
+        }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             if all.contains(where: { $0.expires.map { $0 <= .now } ?? false }) { model.reload() }
         }
@@ -170,13 +144,13 @@ struct MacHistory: View {
         HStack(spacing: 7) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundStyle(palette.muted)
-                TextField("Search history…", text: $search.query)
+                TextField("Search history…", text: $history.query)
                     .textFieldStyle(.plain)
                     .focused($focused, equals: .search)
                     .accessibilityIdentifier("mac.history.search")
                     .macFeedbackTarget("history.search")
                 if !query.isEmpty {
-                    Button { search.query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    Button { history.query = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(palette.muted).accessibilityLabel("Clear search")
                 }
             }
@@ -294,12 +268,12 @@ struct MacHistory: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 2) {
-                    if visible.isEmpty && (query.isEmpty || matches?.request.query == query) {
+                    if visible.isEmpty && !history.isSearching {
                         Text(query.isEmpty && kinds.isEmpty && !pinnedOnly && sources.isEmpty ? "No clipboard history" : "No matching items")
                             .font(.system(size: 13)).foregroundStyle(palette.secondary)
                             .frame(maxWidth: .infinity).padding(.vertical, 36)
                     }
-                    if !query.isEmpty && matches?.request.query != query {
+                    if history.isSearching {
                         ProgressView("Searching…").controlSize(.small).padding()
                     }
                     ForEach(visible) { row in
@@ -425,24 +399,6 @@ struct MacHistory: View {
         if !sources.isEmpty {
             let origins = MacHistorySources(rows: latest, peers: model.peers)
             sources.formIntersection(Set(latest.map(origins.source(for:))))
-        }
-        search.revision += 1
-    }
-
-    private func findMatches(for request: MacHistorySearch) async {
-        guard !Task.isCancelled, search == request else { return }
-        guard !request.query.isEmpty, let root = model.library?.root else {
-            matches = (request, [])
-            return
-        }
-        do {
-            let rows = try await Library.searchHistory(in: root, for: request.query)
-            guard !Task.isCancelled, search == request else { return }
-            matches = (request, history.ordered(rows))
-        } catch {
-            guard !Task.isCancelled, search == request else { return }
-            matches = (request, [])
-            model.showMacFeedback(error.localizedDescription, at: "history.search")
         }
     }
 }
