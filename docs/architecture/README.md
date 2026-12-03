@@ -37,4 +37,6 @@ flowchart LR
 
 键盘与分页耗时诊断共用 `Library.historyPage`，一次读事务返回筛选后的总数、页码与条目。
 
+`Exchange.observeOnlinePeers` 将局域网发现映射到当前可同步的设备，`Exchange.DeliveryRoute` 贯穿投递、转发、事件和同步结果。应用将传输结果转为界面反馈。
+
 架构决策见 [决策记录](decisions.md)。待治理项和验证证据见 [进度](progress.md)。

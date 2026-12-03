@@ -608,9 +608,9 @@ final class Exchange {
         }
     }
 
-    @discardableResult func flush(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil, only idFilter: String? = nil) async throws -> [String] {
+    @discardableResult func flush(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil, only idFilter: String? = nil) async throws -> [DeliveryRoute] {
         guard try library.devices.peers().contains(peer) else { throw RelayFailure.unauthorized }
-        var routes: [String] = []
+        var routes: [DeliveryRoute] = []
         for id in try idFilter.map({ [try library.deliveries.deliveryEvent($0, to: peer)] }) ?? library.deliveries.pendingIDs(peer) {
             guard transferAllowed() else { break }
             guard let wire = try library.deliveries.claimPending(id, to: peer) else { continue }
@@ -618,7 +618,7 @@ final class Exchange {
             guard let route = try await deliverQueuedWire(wire, id: id, to: peer, at: address, cloud: cloud,
                                                           acknowledgement: "ack") else { break }
             try library.deliveries.delivered(id, peer: peer, state: route.state)
-            routes.append(route.rawValue)
+            routes.append(route)
             emit(.sent(route))
         }
         return routes
@@ -645,10 +645,10 @@ final class Exchange {
             try library.deliveries.removeTerminalReceipt(receipt.id, to: peer)
         }
     }
-    @discardableResult func flushForwarded(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil) async throws -> [String] {
+    @discardableResult func flushForwarded(to peer: Peer, cloud: Cloud?, address: NWEndpoint? = nil) async throws -> [DeliveryRoute] {
         guard forwardingAllowed() else { return [] }
         guard try library.devices.peers().contains(peer) else { throw RelayFailure.unauthorized }
-        var routes: [String] = []
+        var routes: [DeliveryRoute] = []
         for job in try library.deliveries.forwards(to: peer) {
             try Task.checkCancellation()
             guard transferAllowed() else { break }
@@ -667,7 +667,7 @@ final class Exchange {
                 route = .cloud
             }
             try library.deliveries.forwarded(job.id, origin: job.origin, to: peer)
-            routes.append(route.rawValue)
+            routes.append(route)
             emit(.sent(route))
         }
         return routes

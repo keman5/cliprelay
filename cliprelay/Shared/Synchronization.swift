@@ -8,7 +8,7 @@ extension Exchange {
     }
 
     struct SyncResult {
-        var routes: [String] = []
+        var routes: [DeliveryRoute] = []
         var received = 0
         var failures: [String] = []
         var unavailable: [String] = []

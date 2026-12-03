@@ -32,7 +32,7 @@ extension Exchange.SyncResult {
                 return ClipRelayPreferences.localized("Device or relay unavailable") + " · " + unavailable.joined(separator: ", ")
             }
         }
-        let routeNames = Set(routes).sorted().map(ClipRelayPreferences.localized).joined(separator: ", ")
+        let routeNames = Set(routes).map(\.rawValue).sorted().map(ClipRelayPreferences.localized).joined(separator: ", ")
         return "↑ \(routes.count)  ↓ \(received)  \(routeNames)"
     }
 }
