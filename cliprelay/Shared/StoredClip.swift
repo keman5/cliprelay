@@ -129,8 +129,38 @@ enum StoredClip {
 
     private static let sameContent = "content_key=(SELECT content_key FROM clips WHERE id=?)"
 
-    static func contentIDs(matching id: String, in database: SQLiteConnection) throws -> [String] {
-        try database.query("SELECT id FROM clips WHERE \(sameContent)", [.text(id)]) {
+    static func deleteMatchingContent(_ id: String, in database: SQLiteConnection) throws -> [String] {
+        try deleteRows(where: sameContent, arguments: [.text(id)], in: database)
+    }
+
+    struct Expiration {
+        private let condition: String
+        private let arguments: [SQLiteConnection.Value]
+
+        init(now: Date, retentionHours: Int) {
+            let timestamp = now.timeIntervalSince1970
+            if retentionHours > 0 {
+                let cutoff = timestamp - Double(retentionHours) * 3_600
+                condition = "expires <= CAST(? AS REAL) OR (pinned=0 AND captured <= CAST(? AS REAL))"
+                arguments = [.text(String(timestamp)), .text(String(cutoff))]
+            } else {
+                condition = "expires <= CAST(? AS REAL)"
+                arguments = [.text(String(timestamp))]
+            }
+        }
+
+        func hasMatches(in database: SQLiteConnection) throws -> Bool {
+            try !database.query("SELECT 1 FROM clips WHERE \(condition) LIMIT 1", arguments) { _ in () }.isEmpty
+        }
+
+        func deleteMatches(in database: SQLiteConnection) throws -> [String] {
+            try StoredClip.deleteRows(where: condition, arguments: arguments, in: database)
+        }
+    }
+
+    private static func deleteRows(where condition: String, arguments: [SQLiteConnection.Value],
+                                   in database: SQLiteConnection) throws -> [String] {
+        try database.query("DELETE FROM clips WHERE \(condition) RETURNING id", arguments) {
             SQLiteColumn.text($0, 0)
         }
     }

@@ -732,11 +732,14 @@ enum QA {
         try library.devices.pair(hub)
         let pending = Clip.text("Expired queued copy")
         let cached = Clip.text("Expired cached copy")
-        let future = Clip.text("Unexpired copy")
+        let future = Clip.text("Expired queued copy")
         try library.save(pending, source: "QA", mode: .sendToPeers)
-        try library.cacheHubClip(cached, entry: HubHistoryEntry(id: cached.id, pinned: true, expires: .distantPast), from: hub)
-        try library.save(future, source: "QA")
         try library.setExpiry(pending.id.uuidString, after: 0, now: .distantPast)
+        try library.cacheHubClip(cached, entry: HubHistoryEntry(id: cached.id, pinned: true, expires: .distantPast), from: hub)
+        // A newer local record can share the content of an expired row.
+        try library.save(future, source: "QA")
+        let receipt = TerminalReceipt(id: UUID(), clip: cached.id, digest: "qa")
+        try library.deliveries.enqueueReceipt(receipt, to: hub, wire: Data([1, 2, 3]))
         let fixture = try SQLiteConnection(library.databaseURL, readOnly: false)
         try fixture.run("""
             CREATE TRIGGER reject_expiry_cleanup BEFORE DELETE ON share_send
@@ -757,8 +760,10 @@ enum QA {
         try fixture.run("DROP TRIGGER reject_expiry_cleanup")
         try library.purgeExpired()
         guard try library.existingHistoryIDs() == [future.id.uuidString], try cachedIDs().isEmpty,
-              try library.deliveries.sharedSends(hub).isEmpty else { throw RelayFailure.invalid }
-        print("PASS expiry cleanup rolls back history, pending jobs, and hub cache together before a successful retry")
+              try library.deliveries.sharedSends(hub).isEmpty,
+              try library.deliveries.terminalReceipts(to: hub).map(\.id) == [receipt.id.uuidString]
+        else { throw RelayFailure.invalid }
+        print("PASS expiry cleanup rolls back on failure and preserves unexpired copies and outgoing receipts")
     }
 
     private static func testLibraryRollback(in dir: URL) throws {

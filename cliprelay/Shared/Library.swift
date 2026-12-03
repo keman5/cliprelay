@@ -6,7 +6,6 @@ final class Library {
     let root: URL
     var databaseURL: URL { root.appendingPathComponent(Self.databaseFilename) }
     private let database: SQLiteConnection
-    private typealias Value = SQLiteConnection.Value
     let devices: PeerDirectory
     let deliveries: DeliveryQueue
     let phrases: PhraseStore
@@ -243,16 +242,11 @@ final class Library {
     }
 
     func purgeExpired() throws {
-        let hours = ClipRelayPreferences.historyRetentionHours
-        let now = Date.now.timeIntervalSince1970
-        let cutoff = now - Double(hours) * 3_600
-        let condition = "expires <= CAST(? AS REAL)" + (hours > 0 ? " OR (pinned=0 AND captured <= CAST(? AS REAL))" : "")
-        let args: [Value] = [.text(String(now))] + (hours > 0 ? [.text(String(cutoff))] : [])
+        let expiration = StoredClip.Expiration(now: .now, retentionHours: ClipRelayPreferences.historyRetentionHours)
         // Avoid taking the SQLite write lock during history reads when nothing has expired.
-        guard try !database.query("SELECT 1 FROM clips WHERE " + condition + " LIMIT 1", args, { _ in () }).isEmpty else { return }
+        guard try expiration.hasMatches(in: database) else { return }
         try database.write {
-            let ids = try database.query("SELECT id FROM clips WHERE " + condition, args) { SQLiteColumn.text($0, 0) }
-            for id in ids { try removeClip(id) }
+            try removeClipReferences(expiration.deleteMatches(in: database))
         }
     }
 
@@ -287,15 +281,14 @@ final class Library {
     }
 
     private func removeMatchingClips(_ id: String) throws {
-        for id in try StoredClip.contentIDs(matching: id, in: database) {
-            try removeClip(id)
-        }
+        try removeClipReferences(StoredClip.deleteMatchingContent(id, in: database))
     }
 
-    private func removeClip(_ id: String) throws {
-        try database.run("DELETE FROM clips WHERE id=?", [.text(id)])
-        try hubCache.removeLinks(for: id)
-        try deliveries.removePending(forClip: id)
+    private func removeClipReferences(_ ids: [String]) throws {
+        for id in ids {
+            try hubCache.removeLinks(for: id)
+            try deliveries.removePending(forClip: id)
+        }
     }
     func unpair(_ peer: Peer) throws {
         try database.write {
