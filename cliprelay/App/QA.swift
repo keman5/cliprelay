@@ -787,6 +787,23 @@ enum QA {
         let sender = try Identity(secret: Data(repeating: 21, count: 32), name: "Sender")
         let first = try Identity(secret: Data(repeating: 22, count: 32), name: "First").peer
         let second = try Identity(secret: Data(repeating: 23, count: 32), name: "Second").peer
+        let unpaired = Clip.text("Copy after removing the last peer")
+        try writer.devices.pair(first)
+        guard try writer.devices.hasPeers() else { throw RelayFailure.invalid }
+        try reader.unpair(first)
+        do {
+            try writer.saveCopies([unpaired], source: "Share", mode: .sendToPeersOrFail)
+            throw RelayFailure.invalid
+        } catch RelayFailure.unauthorized {
+            guard try !reader.existingHistoryIDs().contains(unpaired.id.uuidString),
+                  try reader.usage().jobs == 0 else { throw RelayFailure.invalid }
+        }
+        try writer.saveCopies([unpaired], source: "QA", mode: .sendToPeers)
+        guard try reader.existingHistoryIDs().contains(unpaired.id.uuidString),
+              try reader.usage().jobs == 0 else { throw RelayFailure.invalid }
+        try writer.delete(unpaired.id.uuidString)
+        print("PASS explicit sharing requires an available recipient and automatic capture still saves offline")
+
         try writer.devices.pair(first)
         try writer.devices.pair(second)
         let target = Clip.text("Targeted delivery in a batch")
@@ -816,7 +833,7 @@ enum QA {
 
         let shared = Clip.text("Shared copy to prepare")
         let sharedID = shared.id.uuidString
-        try writer.save(shared, source: "QA", mode: .sendToPeers)
+        try writer.saveCopies([shared], source: "Share", mode: .sendToPeersOrFail)
         try fixture.run("""
             CREATE TRIGGER reject_shared_completion BEFORE DELETE ON share_send
             BEGIN SELECT RAISE(ABORT, 'test rejection'); END

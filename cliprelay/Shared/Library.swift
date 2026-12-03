@@ -54,13 +54,21 @@ final class Library {
         case history
         case privateToDevice
         case sendToPeers
+        case sendToPeersOrFail
+
+        fileprivate func shouldQueue(in devices: PeerDirectory) throws -> Bool {
+            guard self == .sendToPeers || self == .sendToPeersOrFail else { return false }
+            let hasRecipients = try devices.hasPeers()
+            if self == .sendToPeersOrFail, !hasRecipients { throw RelayFailure.unauthorized }
+            return hasRecipients
+        }
     }
 
     typealias PendingReceipt = (receipt: TerminalReceipt, peer: Peer, wire: Data)
 
     func save(_ clip: Clip, source: String, mode: LocalSave = .history) throws {
         try writeClip(clip, source: source, origin: .local, privateToDevice: mode == .privateToDevice) { id, _ in
-            if mode == .sendToPeers { try deliveries.enqueueSharedCopies(id) }
+            if try mode.shouldQueue(in: devices) { try deliveries.enqueueSharedCopies(id) }
         }
     }
 
@@ -95,7 +103,7 @@ final class Library {
     @discardableResult
     func saveCopies(_ clips: [Clip], source: String, mode: LocalSave = .history) throws -> Set<String> {
         try database.write {
-            let shouldQueue = try mode == .sendToPeers && devices.hasPeers()
+            let shouldQueue = try mode.shouldQueue(in: devices)
             var saved: Set<String> = []
             for clip in clips {
                 try clip.validate()
