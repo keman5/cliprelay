@@ -1,5 +1,5 @@
 import {
-  DEFAULT_CATEGORY, MAX_CATEGORY_LENGTH, MAX_CATEGORIES_PER_ACCOUNT, MAX_CONTENT_LENGTH, MAX_ITEMS_PER_ACCOUNT, MAX_TAG_LENGTH,
+  DEFAULT_CATEGORY, MAX_CATEGORY_LENGTH, MAX_CATEGORIES_PER_ACCOUNT, MAX_CONTENT_LENGTH, MAX_ITEMS_PER_ACCOUNT, MAX_TAG_LENGTH, MAX_TAGS_PER_ITEM,
   categoryNameIssue, categoryNameKey, type ClipboardItem, type UserAccount, type ValidationResult,
 } from '../../shared/clipnote';
 
@@ -41,18 +41,25 @@ export interface PaginatedResult {
   currentPage: number;
 }
 
-export function normalizeTags(tags: string[]): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const raw of tags) {
-    const cleaned = raw.trim().replace(/^#+/, '').trim();
-    if (cleaned && !seen.has(cleaned.toLowerCase())) {
-      seen.add(cleaned.toLowerCase());
-      result.push(cleaned.slice(0, MAX_TAG_LENGTH));
-    }
-  }
-  return result;
+export function tagNameKey(tag: string): string {
+  return tag.toLowerCase();
 }
+
+function normalizeTag(tag: string): string {
+  return tag.trim().replace(/^#+/, '').trim().slice(0, MAX_TAG_LENGTH).trimEnd();
+}
+
+function normalizeTags(tags: string[]): string[] {
+  const unique = new Map<string, string>();
+  for (const raw of tags) {
+    const tag = normalizeTag(raw);
+    const key = tagNameKey(tag);
+    if (tag && !unique.has(key)) unique.set(key, tag);
+  }
+  return [...unique.values()];
+}
+
+const tagLimitMessage = `每条记录最多保存 ${MAX_TAGS_PER_ITEM} 个标签`;
 
 export function existingCategory(categories: readonly string[], selected?: string): string {
   return selected !== undefined && categories.includes(selected) ? selected : DEFAULT_CATEGORY;
@@ -79,12 +86,15 @@ export function addClipboardItem(
     };
   }
 
+  const tags = normalizeTags(input.tags ?? []);
+  if (tags.length > MAX_TAGS_PER_ITEM) return { ok: false, error: tagLimitMessage };
+
   const now = input.now ?? new Date();
   const newItem: ClipboardItem = {
     id: `clip_${now.getTime()}_${Math.random().toString(36).slice(2, 8)}`,
     content: rawContent,
     category: existingCategory(account.categories, input.category),
-    tags: normalizeTags(input.tags ?? []),
+    tags,
     favorite: false,
     createdAt: now.toISOString(),
   };
@@ -118,19 +128,25 @@ export function clearAllClipboardItems(account: UserAccount, categoryFilter?: st
   return before - account.items.length;
 }
 
-export function addTagToItem(account: UserAccount, itemId: string, newTag: string): boolean {
+export function addTagToItem(account: UserAccount, itemId: string, newTag: string): ValidationResult & { changed?: true } {
   const item = account.items.find((it) => it.id === itemId);
-  if (!item) return false;
-  const cleaned = newTag.trim().replace(/^#+/, '').trim();
-  if (!cleaned) return false;
-  item.tags = normalizeTags([...item.tags, cleaned]);
-  return true;
+  if (!item) return { valid: false, error: '该条目不存在' };
+  const tag = normalizeTag(newTag);
+  if (!tag) return { valid: false, error: '标签名称不能为空' };
+  const key = tagNameKey(tag);
+  if (item.tags.some((existing) => tagNameKey(existing) === key)) return { valid: true };
+  if (item.tags.length >= MAX_TAGS_PER_ITEM) return { valid: false, error: tagLimitMessage };
+  item.tags = [...item.tags, tag];
+  return { valid: true, changed: true };
 }
 
 export function removeTagFromItem(account: UserAccount, itemId: string, tagToRemove: string): boolean {
   const item = account.items.find((it) => it.id === itemId);
   if (!item) return false;
-  item.tags = item.tags.filter((t) => t.toLowerCase() !== tagToRemove.toLowerCase());
+  const key = tagNameKey(tagToRemove);
+  const tags = item.tags.filter((tag) => tagNameKey(tag) !== key);
+  if (tags.length === item.tags.length) return false;
+  item.tags = tags;
   return true;
 }
 
@@ -303,7 +319,7 @@ export function filterAndPaginateItems(
 ): PaginatedResult {
   const now = options.now ?? new Date();
   const query = options.searchQuery.trim().toLowerCase();
-  const tagQuery = options.tagFilter.trim().toLowerCase();
+  const tagQuery = tagNameKey(options.tagFilter.trim());
 
   const filteredItems = items.filter((item) => {
     if (!matchesCategoryScope(item, options.categoryTab)) return false;
@@ -316,7 +332,7 @@ export function filterAndPaginateItems(
 
     // Tag filter
     if (tagQuery) {
-      const hasTag = item.tags.some((t) => t.toLowerCase() === tagQuery);
+      const hasTag = item.tags.some((tag) => tagNameKey(tag) === tagQuery);
       if (!hasTag) return false;
     }
 

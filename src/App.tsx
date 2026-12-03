@@ -78,8 +78,14 @@ export default function App() {
     dispatchHistory({ type: 'page', page: 1 });
   };
 
-  const handleAddTag = (itemId: string, tag: string) => editAccount((account) => addTagToItem(account, itemId, tag));
-  const handleRemoveTag = (itemId: string, tag: string) => editAccount((account) => removeTagFromItem(account, itemId, tag));
+  const handleAddTag = async (itemId: string, tag: string): Promise<ValidationResult> => {
+    const change = await editAccount((account) => addTagToItem(account, itemId, tag), (result) => result.changed === true);
+    if (!change) return { valid: false, error: '未登录' };
+    if (change.result.changed && !change.saved) return { valid: false };
+    return change.result;
+  };
+  const handleRemoveTag = (itemId: string, tag: string) =>
+    editAccount((account) => removeTagFromItem(account, itemId, tag), (changed) => changed);
   const handleChangeItemCategory = (itemId: string, category: string) =>
     editAccount((account) => updateItemCategory(account, itemId, category), (changed) => changed);
 

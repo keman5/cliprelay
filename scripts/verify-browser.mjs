@@ -197,10 +197,31 @@ try {
   await copyEntry.click();
   await copyEntry.getByText('已复制', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.verifiedClipboardText), '另一个账号的条目');
+
+  const ownEntry = copyEntry.locator('xpath=ancestor::article');
+  await ownEntry.getByRole('button', { name: '添加标签', exact: true }).click();
+  const inlineTag = ownEntry.getByLabel('输入新标签名称');
+  await inlineTag.fill('##');
+  await inlineTag.press('Enter');
+  await ownEntry.getByRole('alert').filter({ hasText: '标签名称不能为空' }).waitFor();
+  assert.equal(await inlineTag.inputValue(), '##');
+  const tag = 'abcdefghijklmnopqrstuvwx';
+  await inlineTag.fill(tag);
+  await inlineTag.press('Enter');
+  await ownEntry.getByRole('button', { name: '#' + tag, exact: true }).waitFor();
+  await inlineTag.waitFor({ state: 'hidden' });
+
+  const overflowTags = Array.from({ length: 101 }, (_, index) => 'tag_' + index).join(',');
+  await composer.fill('超过标签上限的草稿');
+  await composerTags.fill(overflowTags);
+  await composer.press('Enter');
+  await page.getByRole('alert').filter({ hasText: '每条记录最多保存 100 个标签' }).waitFor();
+  assert.equal(await composer.inputValue(), '超过标签上限的草稿');
+  assert.equal(await composerTags.inputValue(), overflowTags);
   assert.deepEqual(errors, []);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await context.close();
-  console.log('PASS: Edge account, draft, persistence, history, category updates, stale-tab conflicts, and mobile width');
+  console.log('PASS: Edge account, draft, persistence, history, category and tag updates, stale-tab conflicts, and mobile width');
   console.log('Test users (cleanup via D1): ' + [username, username + '_b'].join(', '));
 } finally { await browser.close(); }

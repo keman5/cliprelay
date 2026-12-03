@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validatePassword, validateUsername, normalizeUsername, validWorkspace, MAX_CATEGORIES_PER_ACCOUNT, MAX_ITEMS_PER_ACCOUNT, type UserAccount } from '../../shared/clipnote';
+import { validatePassword, validateUsername, normalizeUsername, validWorkspace, MAX_CATEGORIES_PER_ACCOUNT, MAX_ITEMS_PER_ACCOUNT, MAX_TAG_LENGTH, MAX_TAGS_PER_ITEM, type UserAccount } from '../../shared/clipnote';
 import {
   addClipboardItem,
   toggleFavoriteItem,
@@ -135,6 +135,28 @@ test('category management and the API agree on capacity and case-insensitive nam
   assert.equal(renameCategory(user, 'Category 3', 'CATEGORY 2').valid, false);
   assert.equal(renameCategory(user, '已删除', 'New').valid, false);
   assert.equal(validWorkspace({ ...user, revision: 1 }), true);
+});
+
+test('tag normalization and quota agree across item creation and editing', () => {
+  const user = account();
+  const stem = 'x'.repeat(MAX_TAG_LENGTH);
+  const tags = Array.from({ length: MAX_TAGS_PER_ITEM - 1 }, (_, index) => 'tag_' + index);
+  const created = addClipboardItem(user, {
+    content: 'Tagged clip', tags: [...tags, stem + 'A', stem.toUpperCase() + 'B'],
+  });
+  assert.ok(created.ok);
+  assert.equal(created.item.tags.length, MAX_TAGS_PER_ITEM);
+  assert.equal(created.item.tags.at(-1), stem);
+  assert.deepEqual(addTagToItem(user, created.item.id, '#' + stem.toUpperCase()), { valid: true });
+  assert.equal(addTagToItem(user, created.item.id, 'Overflow').valid, false);
+  assert.equal(removeTagFromItem(user, created.item.id, stem.toUpperCase()), true);
+  assert.deepEqual(addTagToItem(user, created.item.id, ' #New '), { valid: true, changed: true });
+  assert.equal(created.item.tags.at(-1), 'New');
+  assert.equal(validWorkspace({ ...user, revision: 0 }), true);
+  assert.equal(addClipboardItem(user, {
+    content: 'Too many tags', tags: [...tags, 'overflow', 'another'],
+  }).ok, false);
+  assert.equal(user.items.length, 1);
 });
 
 test('timeline bucketing groups items by date in current month, 上个月, and earlier months (几月)', () => {

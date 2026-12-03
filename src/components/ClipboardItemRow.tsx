@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Copy, Check, Star, Trash2, Plus, X } from 'lucide-react';
-import type { ClipboardItem } from '../../shared/clipnote';
-import { getItemTimelineBucket } from '../utils/clipboardLogic';
+import { MAX_TAG_LENGTH, type ClipboardItem, type ValidationResult } from '../../shared/clipnote';
+import { getItemTimelineBucket, tagNameKey } from '../utils/clipboardLogic';
 
 interface ClipboardItemRowProps {
   item: ClipboardItem;
@@ -12,7 +12,7 @@ interface ClipboardItemRowProps {
   onToggleFavorite: (itemId: string) => void;
   onDelete: (itemId: string) => void;
   onChangeCategory: (itemId: string, category: string) => void;
-  onAddTag: (itemId: string, tag: string) => void;
+  onAddTag: (itemId: string, tag: string) => Promise<ValidationResult>;
   onRemoveTag: (itemId: string, tag: string) => void;
   onSelectTagFilter: (tag: string) => void;
 }
@@ -32,6 +32,7 @@ export const ClipboardItemRow: React.FC<ClipboardItemRowProps> = ({
 }) => {
   const [isAddingTag, setIsAddingTag] = useState(false);
   const [tagInput, setTagInput] = useState('');
+  const [tagError, setTagError] = useState<string>();
 
   const isCopied = copiedId === item.id;
   const bucket = getItemTimelineBucket(item.createdAt);
@@ -44,15 +45,18 @@ export const ClipboardItemRow: React.FC<ClipboardItemRowProps> = ({
 
   const previewTitle = item.content.slice(0, 20).replace(/\s+/g, ' ');
 
-  const handleTagSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (tagInput.trim()) {
-      onAddTag(item.id, tagInput);
-    }
+  const closeTagForm = () => {
     setTagInput('');
+    setTagError(undefined);
     setIsAddingTag(false);
   };
 
+  const handleTagSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const result = await onAddTag(item.id, tagInput);
+    if (result.valid) closeTagForm();
+    else setTagError(result.error);
+  };
   return (
     <article className="group py-4 px-5 hover:bg-neutral-50/80 transition-colors">
       {/* Top Row: Clean Unboxed Metadata & Action Controls */}
@@ -91,7 +95,7 @@ export const ClipboardItemRow: React.FC<ClipboardItemRowProps> = ({
               <span aria-hidden="true">·</span>
               <div className="inline-flex flex-wrap items-center gap-2">
                 {item.tags.map((tag) => {
-                  const isTagSelected = activeTagFilter.toLowerCase() === tag.toLowerCase();
+                  const isTagSelected = tagNameKey(activeTagFilter) === tagNameKey(tag);
                   return (
                     <span key={tag} className="inline-flex items-center gap-0.5">
                       <button
@@ -127,16 +131,16 @@ export const ClipboardItemRow: React.FC<ClipboardItemRowProps> = ({
               <input
                 type="text"
                 value={tagInput}
-                onChange={(e) => setTagInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setIsAddingTag(false);
-                    setTagInput('');
-                  }
+                onChange={(event) => {
+                  setTagInput(event.target.value);
+                  setTagError(undefined);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') closeTagForm();
                 }}
                 placeholder="输入标签回车"
                 aria-label="输入新标签名称"
-                maxLength={16}
+                maxLength={MAX_TAG_LENGTH}
                 autoFocus
                 className="w-24 px-1.5 py-0.5 text-xs bg-white border border-neutral-300 rounded focus:outline-none focus:border-neutral-900"
               />
@@ -148,14 +152,12 @@ export const ClipboardItemRow: React.FC<ClipboardItemRowProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setIsAddingTag(false);
-                  setTagInput('');
-                }}
+                onClick={closeTagForm}
                 className="text-xs text-neutral-400 hover:text-neutral-700 px-1"
               >
                 取消
               </button>
+              {tagError && <span role="alert" className="text-xs text-red-600">{tagError}</span>}
             </form>
           ) : (
             <button

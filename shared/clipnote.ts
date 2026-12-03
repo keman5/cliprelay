@@ -32,6 +32,7 @@ export const INITIAL_CATEGORIES = [DEFAULT_CATEGORY, '代码片段', '终端命�
 export const MAX_CATEGORY_LENGTH = 16;
 export const MAX_CATEGORIES_PER_ACCOUNT = 100;
 export const MAX_TAG_LENGTH = 24;
+export const MAX_TAGS_PER_ITEM = 100;
 
 export function categoryNameKey(name: string): string {
   return name.toLowerCase();
@@ -125,7 +126,7 @@ function validItem(value: unknown, categories: string[]): value is ClipboardItem
     typeof category === 'string' && categories.includes(category) &&
     typeof favorite === 'boolean' && typeof createdAt === 'string' &&
     createdAt.length <= 40 && Number.isFinite(Date.parse(createdAt)) &&
-    Array.isArray(tags) && tags.length <= 100 && tags.every(tag => boundedText(tag, MAX_TAG_LENGTH));
+    Array.isArray(tags) && tags.length <= MAX_TAGS_PER_ITEM && tags.every(tag => boundedText(tag, MAX_TAG_LENGTH));
 }
 
 export function validWorkspace(value: unknown): value is WorkspaceUpdate {
