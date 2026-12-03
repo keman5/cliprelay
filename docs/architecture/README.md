@@ -39,4 +39,6 @@ flowchart LR
 
 `Exchange.observeOnlinePeers` 将局域网发现映射到当前可同步的设备，`Exchange.DeliveryRoute` 贯穿投递、转发、事件和同步结果。应用将传输结果转为界面反馈。
 
+从仓库根目录运行 `scripts/build.sh --network-qa --hub-history` 可复测 Mac 间的设备历史。`scripts/build.sh --sync-qa` 构建 Mac 和模拟器测试产物并执行历史同步与双向投递。`CLIPRELAY_SIM` 可以指定现有 QA 模拟器。
+
 架构决策见 [决策记录](decisions.md)。待治理项和验证证据见 [进度](progress.md)。

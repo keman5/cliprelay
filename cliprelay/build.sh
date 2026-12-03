@@ -7,6 +7,7 @@ Usage: scripts/build.sh [--mac-only | --simulator | --device <UDID>]
        scripts/build.sh --app-store <ios|macos>
        scripts/build.sh --storage-qa
        scripts/build.sh --network-qa [--hub-history]
+       scripts/build.sh --sync-qa [--local-only | --duplex-only]
        scripts/build.sh --ios-build-qa
 
 The default builds ClipRelay and replaces /Applications/ClipRelay.app.
@@ -42,6 +43,12 @@ case "$mode" in
     ;;
   --network-qa)
     if [[ $# -gt 2 || ( $# -eq 2 && "${2:-}" != --hub-history ) ]]; then
+      usage >&2
+      exit 2
+    fi
+    ;;
+  --sync-qa)
+    if [[ $# -gt 2 || ( $# -eq 2 && "${2:-}" != --local-only && "${2:-}" != --duplex-only ) ]]; then
       usage >&2
       exit 2
     fi
@@ -123,7 +130,7 @@ EOF
   exit
 fi
 
-if [[ "$mode" == --simulator || "$mode" == --history-ui-qa || "$mode" == --safari-link-qa ]]; then
+if [[ "$mode" == --simulator || "$mode" == --history-ui-qa || "$mode" == --safari-link-qa || "$mode" == --sync-qa ]]; then
   sim="${CLIPRELAY_SIM:-$(xcrun simctl list devices available -j | node -e 'let s="";process.stdin.on("data",v=>s+=v).on("end",()=>console.log(Object.values(JSON.parse(s).devices).flat().find(d=>d.name==="ClipRelay-QA")?.udid||""))')}"
   if [[ -z "$sim" ]]; then
     runtime=$(xcrun simctl list runtimes -j | node -e '
@@ -145,6 +152,13 @@ build_target() {
     -destination "$destination" -derivedDataPath "$data_path" \
     SYMROOT="$data_path/Build/Products" OBJROOT="$data_path/Build/Intermediates.noindex" \
     CURRENT_PROJECT_VERSION="$build_number" "$@" build
+}
+
+install_simulator_app() {
+  local simulator_id=$1
+  xcrun simctl bootstatus "$simulator_id" -b
+  xcrun simctl install "$simulator_id" "$build_root/ios/Build/Products/Debug-iphonesimulator/ClipRelay.app"
+  echo "Installed ClipRelay $build_number on simulator $simulator_id"
 }
 
 if [[ "${1:-}" == --history-ui-qa || "${1:-}" == --safari-link-qa ]]; then
@@ -206,12 +220,23 @@ if [[ "$mode" == --ios-build-qa ]]; then
   echo "PASS iOS app, keyboard and share targets built with matching App Group and Bonjour settings"
   exit
 fi
-if [[ "$mode" == --storage-qa || "$mode" == --network-qa ]]; then
+if [[ "$mode" == --storage-qa || "$mode" == --network-qa || "$mode" == --sync-qa ]]; then
   build_target mac-qa ClipRelayMac 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+  qa_mac_binary="$build_root/mac-qa/Build/Products/Debug/ClipRelay.app/Contents/MacOS/ClipRelay"
+  if [[ "$mode" == --sync-qa ]]; then
+    build_target ios ClipRelayPhone "id=$sim"
+    install_simulator_app "$sim"
+    export CLIPRELAY_SIM="$sim" CLIPRELAY_QA_MAC_BINARY="$qa_mac_binary"
+    if [[ $# -eq 2 ]]; then
+      exec node scripts/verify.mjs "$2"
+    fi
+    node scripts/verify.mjs --local-only
+    exec node scripts/verify.mjs --duplex-only
+  fi
   if [[ "$mode" == --network-qa && "${2:-}" == --hub-history ]]; then
     set -- "$@" -mac.lanDiscovery NO
   fi
-  exec "$build_root/mac-qa/Build/Products/Debug/ClipRelay.app/Contents/MacOS/ClipRelay" "$@"
+  exec "$qa_mac_binary" "$@"
 fi
 build_target mac ClipRelayMac 'platform=macOS' CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='Apple Development'
 app="$build_root/mac/Build/Products/Debug/ClipRelay.app"
@@ -237,7 +262,5 @@ if [[ -n "$device" ]]; then
   codesign --verify --deep --strict "$phone_app"
   xcrun devicectl device install app --device "$device" "$phone_app"
 elif [[ "$mode" == --simulator ]]; then
-  xcrun simctl bootstatus "$sim" -b
-  xcrun simctl install "$sim" "$build_root/ios/Build/Products/Debug-iphonesimulator/ClipRelay.app"
-  echo "Installed ClipRelay $build_number on simulator $sim"
+  install_simulator_app "$sim"
 fi
