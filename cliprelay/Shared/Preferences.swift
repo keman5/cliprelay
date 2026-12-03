@@ -75,8 +75,10 @@ enum ClipRelayPreferences {
 
     #if os(macOS)
     static let historyRetentionKey = "mac.historyRetentionHours"
+    static let lastTransferRouteKey = "mac.lastTransferRoute"
     #else
     static let historyRetentionKey = "phone.retentionHours"
+    static let lastTransferRouteKey = "phone.lastRoute"
     #endif
     static var historyRetentionHours: Int { defaults.integer(forKey: historyRetentionKey) }
 

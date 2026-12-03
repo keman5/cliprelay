@@ -24,6 +24,8 @@ import Network
     }
     private var syncSchedule = SyncSchedule()
     var busy: Bool { syncSchedule.isRunning }
+    @Published private(set) var lastTransferRoute: String?
+    private let clipboardSettings: UserDefaults
     #if os(iOS)
     @Published private(set) var phoneToast: PhoneToast?
     private var phoneToastExpiry: Task<Void, Never>?
@@ -31,7 +33,6 @@ import Network
     private var phoneVersion: (Int64, Int64) = (-1, -1)
     private let phoneClipboard = PhoneClipboard()
     private var phoneWiFi: NWPathMonitor?
-    @Published var phoneRoute = ClipRelayPreferences.defaults.string(forKey: "phone.lastRoute")
     #endif
     var transfer:Exchange?
     var library:Library? {transfer?.library}
@@ -46,16 +47,14 @@ import Network
     @Published var shortcutAvailable = false
     @Published var doublePressNeedsPermission = false
     @Published var listenerIssue: String?
-    @Published private(set) var lastTransferRoute: String?
-    private let clipboardSettings: UserDefaults
     let macCopyConfirmation = PassthroughSubject<String, Never>()
     private var macFeedbackTask: Task<Void, Never>?
     private let macClipboard = MacClipboard()
     #endif
-    init(clipboardSettings: UserDefaults = .standard) {
-        #if os(macOS)
+    init(clipboardSettings: UserDefaults = ClipRelayPreferences.defaults) {
         self.clipboardSettings = clipboardSettings
-        lastTransferRoute = clipboardSettings.string(forKey: "mac.lastTransferRoute")
+        lastTransferRoute = clipboardSettings.string(forKey: ClipRelayPreferences.lastTransferRouteKey)
+        #if os(macOS)
         macPauseUntil = ClipRelayPreferences.pauseDeadline(in: clipboardSettings)
         #endif
         #if DEBUG
@@ -170,14 +169,9 @@ import Network
 
     func recordTransfer(_ route: Exchange.DeliveryRoute) {
         let value = route.rawValue
-        #if os(macOS)
         guard value != lastTransferRoute else { return }
         lastTransferRoute = value
-        clipboardSettings.set(value, forKey: "mac.lastTransferRoute")
-        #else
-        phoneRoute = value
-        ClipRelayPreferences.defaults.set(value, forKey: "phone.lastRoute")
-        #endif
+        clipboardSettings.set(value, forKey: ClipRelayPreferences.lastTransferRouteKey)
     }
 
     func reload() {

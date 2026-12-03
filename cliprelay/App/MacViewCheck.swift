@@ -1124,7 +1124,9 @@ enum MacViewCheck {
         let local = try Identity(secret: Data(repeating: 71, count: 32), name: "Mac")
         let peer = try Identity(secret: Data(repeating: 72, count: 32), name: "Peer").peer
         try library.devices.pair(peer)
+        settings.set("LAN", forKey: "mac.lastTransferRoute")
         let model = Model(clipboardSettings: settings)
+        guard model.lastTransferRoute == "LAN" else { throw RelayFailure.invalid }
         model.transfer = Exchange(library, local)
         let prior = Clip.text("Already waiting")
         try model.save([prior])

@@ -6,10 +6,11 @@ final class HistoryUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--history-ui-qa", "--fixture-history", "-AppleLanguages", "(en)",
-                               "-setupGuide.dismissed", "YES", "-ui.language", "en"]
+                               "-setupGuide.dismissed", "YES", "-ui.language", "en", "-phone.lastRoute", "LAN"]
         app.launch()
         app.tabBars.buttons["Devices"].tap()
 
+        XCTAssertTrue(app.staticTexts["Last transfer: LAN"].waitForExistence(timeout: 5))
         let pause = app.buttons["Pause for 15 minutes"]
         let resume = app.buttons["Resume clipboard capture and sync"]
         if resume.exists { resume.tap() }

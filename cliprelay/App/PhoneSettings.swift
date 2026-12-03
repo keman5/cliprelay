@@ -14,7 +14,7 @@ struct PhoneConnection: View {
                     Label {
                         Text("\(model.peers.filter { nearby.contains($0.service) }.count) nearby devices")
                     } icon: { Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(.indigo) }
-                    if let route = model.phoneRoute {
+                    if let route = model.lastTransferRoute {
                         Text("Last transfer: \(ClipRelayPreferences.localized(route))").font(.footnote).foregroundStyle(.secondary)
                     }
                     if let pauseUntil {

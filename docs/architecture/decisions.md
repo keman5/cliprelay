@@ -467,3 +467,9 @@ StoredClip 用内容键统一查找同一内容的各条记录，负责置顶、
 `scripts/build.sh --ios-build-qa` 使用既有构建入口，编译 iOS 主应用、键盘和分享扩展。检查构建后包中的 App Group、Bonjour 服务名和主应用的 Bonjour 权限声明。检查可在无 Apple 开发证书、无已启动模拟器的环境运行。
 
 本机故意修改分享扩展的 Bonjour 配置，确认检查失败并指出对应目标。恢复后重新构建通过。发布签名的授权另外在设备归档中验证。
+
+## 081 两端共用上次传输方式的状态
+
+主应用的 `Model.lastTransferRoute` 为两端设备页面提供上次传输方式。发送和接收事件经同一个入口更新状态并去重写入。偏好定义沿用 macOS `mac.lastTransferRoute` 和 iOS `phone.lastRoute`，分别读取本地偏好和 App Group。
+
+Mac 后台测试读取旧键中的 LAN 并验证之后记录的 Cloud 在重启后仍能读取。iPhone 模拟器实测设备页能显示旧键中的 LAN，并通过暂停与重启恢复流程。
