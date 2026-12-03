@@ -209,6 +209,7 @@ final class Library {
             for (clip, source, pinned) in records {
                 guard try StoredClip.insertIfNew(clip, source: source, pinned: pinned, origin: .archive, into: database)
                 else { continue }
+                if clip.deviceOnly == true { try StoredClip.markPrivate(clip.id.uuidString, in: database) }
                 added += 1
             }
             try capacity.validateImport()

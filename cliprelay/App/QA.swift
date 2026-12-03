@@ -477,6 +477,7 @@ enum QA {
         print("PASS encrypted archives restore and replay, reject damage, and decode the legacy format")
         try testOldLibraryMigration(in: dir.appendingPathComponent("original-library"))
         try testHistoryDuplicates(in: dir.appendingPathComponent("duplicates"))
+        try testPrivateRecopy(in: dir.appendingPathComponent("private-recopy"))
         try testLibraryRollback(in: dir.appendingPathComponent("rollback"))
         try testExpiryCleanup(in: dir.appendingPathComponent("expiry-cleanup"))
         try testHistoryCapacity(in: dir.appendingPathComponent("capacity"))
@@ -992,6 +993,51 @@ enum QA {
         let updated = try reader.phrases.page(index: last.index, pageSize: 30)
         guard updated.count == 999, updated.index == 33, updated.rows.count == 9 else { throw RelayFailure.invalid }
         print("PASS phrase page snapshots, capacity, editing, ordering and archive replay")
+    }
+
+    private static func testPrivateRecopy(in dir: URL) throws {
+        let library = try Library(dir.appendingPathComponent("source"))
+        let receiver = try Identity(secret: Data(repeating: 23, count: 32), name: "Receiver").peer
+        try library.devices.pair(receiver)
+        let timestamp = Date(timeIntervalSince1970: floor(Date.now.timeIntervalSince1970))
+        var shared = Clip.text("Previously shared text")
+        shared.date = timestamp
+        try library.saveCopies([shared], source: "Shared source", mode: .sendToPeers)
+        let sharedHistory = try library.hubHistory()
+        guard sharedHistory.map(\.id) == [shared.id] else { throw RelayFailure.invalid }
+
+        var local = Clip.text("Previously shared text")
+        local.date = timestamp.addingTimeInterval(1)
+        let saved = try library.saveCopies([local], source: "Private source", mode: .privateToDevice)
+        let visible = try library.history()
+        guard saved == [local.id.uuidString], visible.map(\.id) == [local.id.uuidString],
+              visible.first?.source == "Private source", visible.first?.date == local.date,
+              try library.hubHistory() == sharedHistory,
+              try library.hubClip(shared.id).date == timestamp,
+              (try? library.hubClip(local.id)) == nil,
+              try library.deliveries.sharedSends(receiver) == [shared.id.uuidString] else {
+            print("FAIL a private recopy changed the published copy or was eligible for delivery")
+            throw RelayFailure.invalid
+        }
+
+        var recopy = Clip.text("Previously shared text")
+        recopy.date = timestamp.addingTimeInterval(2)
+        guard try library.saveCopies([recopy], source: "Second private source", mode: .privateToDevice)
+                == [local.id.uuidString],
+              try library.hubHistory() == sharedHistory else { throw RelayFailure.invalid }
+
+        let backup = dir.appendingPathComponent("private-copy.clipnote")
+        try ClipArchive.export(library, password: "private-copy-QA", to: backup)
+        let archive = try ClipArchive.read(backup, password: "private-copy-QA")
+        let restored = try Library(dir.appendingPathComponent("restored"))
+        guard try archive.restore(into: restored) == 1,
+              try restored.history().map(\.id) == [local.id.uuidString],
+              try restored.hubHistory().isEmpty,
+              (try? restored.hubClip(local.id)) == nil else {
+            print("FAIL archive restore published the private copy")
+            throw RelayFailure.invalid
+        }
+        print("PASS a private recopy preserves the shared copy, stays off the queue and remains private after restore")
     }
 
     private static func testHistoryDuplicates(in dir: URL) throws {

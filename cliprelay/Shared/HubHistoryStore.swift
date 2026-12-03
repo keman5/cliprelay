@@ -13,9 +13,19 @@ struct HubHistoryStore {
 
     func publishedHistory() throws -> [HubHistoryEntry] {
         let entries = try database.query("""
-            SELECT id,history_pinned,expires,captured FROM clipboard_history
-            WHERE history_burn=0 AND id NOT IN (SELECT id FROM private_clips)
-            ORDER BY history_pinned DESC,history_rowid DESC
+            SELECT published.id,history.history_pinned,published.expires,published.captured
+            FROM clipboard_history AS history
+            JOIN clips AS published ON published.rowid = CASE
+                WHEN history.id NOT IN (SELECT id FROM private_clips) THEN history.history_rowid
+                ELSE (
+                    SELECT rowid FROM clips
+                    WHERE content_key=history.content_key AND \(StoredClip.unexpired())
+                    AND id NOT IN (SELECT id FROM private_clips)
+                    ORDER BY captured DESC,rowid DESC LIMIT 1
+                )
+            END
+            WHERE history.history_burn=0
+            ORDER BY history.history_pinned DESC,published.rowid DESC
             """) { row in
             let expires = sqlite3_column_type(row, 2) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(row, 2))
             return UUID(uuidString: SQLiteColumn.text(row, 0)).map {

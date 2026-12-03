@@ -25,7 +25,13 @@ enum StoredClip {
     }
 
     static func readForExport(_ id: String, from database: SQLiteConnection) throws -> Clip? {
-        try database.query("SELECT \(columns) FROM clips WHERE id=?", [.text(id)], decode).first
+        try database.query("""
+            SELECT \(columns),id IN (SELECT id FROM private_clips) FROM clips WHERE id=?
+            """, [.text(id)]) { row in
+            var clip = try decode(row)
+            if sqlite3_column_int(row, 2) != 0 { clip.deviceOnly = true }
+            return clip
+        }.first
     }
 
     static func decode(_ statement: OpaquePointer) throws -> Clip {
@@ -84,9 +90,11 @@ enum StoredClip {
     static func recordLocalCopy(_ clip: Clip, source: String, requiresOwnID: Bool, privateToDevice: Bool,
                                 in database: SQLiteConnection) throws -> String {
         let key = clip.historyContentKey
-        let existing = try latestLocalCopy(key: key, in: database)
+        let latest = try latestLocalCopy(key: key, in: database)
+        let existing = latest?.clip
         if let existing, existing.type == clip.type, existing.name == clip.name, existing.plain == clip.plain,
-           existing.isFile == clip.isFile, existing.bytes == clip.bytes, !requiresOwnID || existing.id == clip.id {
+           existing.isFile == clip.isFile, existing.bytes == clip.bytes, !requiresOwnID || existing.id == clip.id,
+           !privateToDevice || latest?.isPrivate == true {
             try refreshLocalCopy(existing, with: clip, source: source, in: database)
             return existing.id.uuidString
         }
@@ -102,12 +110,14 @@ enum StoredClip {
         try database.run("INSERT OR IGNORE INTO private_clips VALUES(?)", [.text(id)])
     }
 
-    private static func latestLocalCopy(key: String, in database: SQLiteConnection) throws -> Clip? {
+    private static func latestLocalCopy(key: String, in database: SQLiteConnection) throws -> (clip: Clip, isPrivate: Bool)? {
         try database.query("""
-            SELECT data FROM clips WHERE content_key=? AND \(unexpired())
+            SELECT data,id IN (SELECT id FROM private_clips) FROM clips WHERE content_key=? AND \(unexpired())
             AND received=0 AND id NOT IN (SELECT id FROM hub_history)
             ORDER BY captured DESC, rowid DESC LIMIT 1
-            """, [.text(key)], decodePayload).first
+            """, [.text(key)]) { row in
+            (try decodePayload(row), sqlite3_column_int(row, 1) != 0)
+        }.first
     }
 
     private static func refreshLocalCopy(_ existing: Clip, with clip: Clip, source: String, in database: SQLiteConnection) throws {
