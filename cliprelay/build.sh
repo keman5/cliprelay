@@ -6,6 +6,7 @@ usage() {
 Usage: scripts/build.sh [--mac-only | --simulator | --device <UDID>]
        scripts/build.sh --app-store <ios|macos>
        scripts/build.sh --storage-qa
+       scripts/build.sh --ios-build-qa
 
 The default builds ClipRelay and replaces /Applications/ClipRelay.app.
 --simulator also builds and installs ClipRelay on the QA simulator.
@@ -38,7 +39,7 @@ case "$mode" in
     fi
     device=$2
     ;;
-  ''|--mac-only|--simulator|--prepare|--storage-qa|--mac-view-qa|--keyboard-setup-qa|--history-ui-qa|--safari-link-qa)
+  ''|--mac-only|--simulator|--prepare|--storage-qa|--ios-build-qa|--mac-view-qa|--keyboard-setup-qa|--history-ui-qa|--safari-link-qa)
     ;;
   *)
     usage >&2
@@ -175,6 +176,27 @@ if [[ "${1:-}" == --history-ui-qa || "${1:-}" == --safari-link-qa ]]; then
     -destination "id=$sim" -derivedDataPath "$build_root/ios" \
     SYMROOT="$build_root/ios/Build/Products" OBJROOT="$build_root/ios/Build/Intermediates.noindex" \
     CURRENT_PROJECT_VERSION="$build_number" -parallel-testing-enabled NO "$@" test
+  exit
+fi
+if [[ "$mode" == --ios-build-qa ]]; then
+  build_target ios-build-qa ClipRelayPhone 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+  phone_app="$build_root/ios-build-qa/Build/Products/Debug-iphonesimulator/ClipRelay.app"
+  app_group=$(/usr/bin/plutil -extract ClipRelayAppGroup raw "$phone_app/Info.plist")
+  bonjour_service=$(/usr/bin/plutil -extract ClipRelayBonjourService raw "$phone_app/Info.plist")
+  if [[ "$app_group" != group.* || "$bonjour_service" != _*._tcp ||
+        "$(/usr/bin/plutil -extract NSBonjourServices.0 raw "$phone_app/Info.plist")" != "$bonjour_service" ]]; then
+    echo "iOS app bundle has inconsistent App Group or Bonjour configuration" >&2
+    exit 1
+  fi
+  for extension_name in ClipRelayKeyboard ClipRelayShare; do
+    extension_plist="$phone_app/PlugIns/$extension_name.appex/Info.plist"
+    if [[ "$(/usr/bin/plutil -extract ClipRelayAppGroup raw "$extension_plist")" != "$app_group" ||
+          "$(/usr/bin/plutil -extract ClipRelayBonjourService raw "$extension_plist")" != "$bonjour_service" ]]; then
+      echo "$extension_name bundle configuration differs from the iOS app" >&2
+      exit 1
+    fi
+  done
+  echo "PASS iOS app, keyboard and share targets built with matching App Group and Bonjour settings"
   exit
 fi
 if [[ "$mode" == --storage-qa ]]; then
