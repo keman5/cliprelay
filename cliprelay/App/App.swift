@@ -268,16 +268,23 @@ import Network
     }
 
     func operation(_ body:()throws->Void) {do{try body();notice="";reload()}catch{notice=error.localizedDescription}}
+
+    private var shouldAutomaticallySendCopies: Bool {
+        #if os(macOS)
+        macPauseUntil == nil && ClipRelayPreferences.macAutoSend.isEnabled(in: clipboardSettings)
+        #else
+        ClipRelayPreferences.phoneAutoSend.isEnabled() && !ClipRelayPreferences.paused
+        #endif
+    }
+
     @discardableResult func save(_ clips: [Clip]) throws -> Set<String> {
         guard let library else { throw RelayFailure.storage }
+        let sendToPeers = shouldAutomaticallySendCopies
+        let ids = try library.saveCopies(clips, source: "Local", mode: sendToPeers ? .sendToPeers : .privateToDevice)
         #if os(macOS)
-        let send = macPauseUntil == nil && ClipRelayPreferences.macAutoSend.isEnabled(in: clipboardSettings)
-        let ids = try library.saveCopies(clips, source: "Local", mode: send ? .sendToPeers : .privateToDevice)
-        if send { syncSchedule.deferSync() }
+        if sendToPeers { syncSchedule.deferSync() }
         #else
-        let send = ClipRelayPreferences.phoneAutoSend.isEnabled() && !ClipRelayPreferences.paused
-        let ids = try library.saveCopies(clips, source: "Local", mode: send ? .sendToPeers : .privateToDevice)
-        if send, let transfer, !peers.isEmpty, !ids.isEmpty {
+        if sendToPeers, let transfer, !peers.isEmpty, !ids.isEmpty {
             startNetworking()
             let cloud = try? Cloud.configured()
             Task {
@@ -410,9 +417,8 @@ import Network
         let settings = clipboardSettings
         guard let version = newClipboardVersion(in: clipboard),
               let source = macClipboard.captureSource(for: version, settings: settings) else { return }
-        let sendToPeers = ClipRelayPreferences.macAutoSend.isEnabled(in: settings)
         do {
-            try recordClipboardCopies(in: clipboard, source: source, sendToPeers: sendToPeers)
+            try recordClipboardCopies(in: clipboard, source: source, sendToPeers: shouldAutomaticallySendCopies)
         } catch RelayFailure.invalid {
         } catch RelayFailure.unauthorized {
         } catch { showMacFeedback(error.localizedDescription, at: "workspace.history") }
