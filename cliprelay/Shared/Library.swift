@@ -143,14 +143,14 @@ final class Library {
 
     func cacheHubClip(_ clip: Clip, entry: HubHistoryEntry, from hub: Peer) throws {
         try database.write {
-            guard try devices.directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
+            guard try devices.isDirectlyPaired(hub.id) else { throw RelayFailure.unauthorized }
             try hubCache.cache(clip, entry: entry, from: hub)
         }
     }
 
     func applyHubHistory(_ history: [HubHistoryEntry], from hub: Peer) throws {
         try database.write {
-            guard try devices.directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
+            guard try devices.isDirectlyPaired(hub.id) else { throw RelayFailure.unauthorized }
             try hubCache.apply(history, from: hub)
         }
     }

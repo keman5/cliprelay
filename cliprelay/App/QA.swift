@@ -1370,6 +1370,18 @@ enum QA {
               try sender.library.devices.peers().contains(unique.me.peer),
               (try? sender.library.devices.setDirectoryTrust(true, for: unique.me.peer.id)) == nil
         else { throw RelayFailure.invalid }
+        let directoryOnlyClip = Clip.text("History from a directory-only peer")
+        let entry = HubHistoryEntry(id: directoryOnlyClip.id, pinned: false, expires: nil)
+        do {
+            try sender.library.cacheHubClip(directoryOnlyClip, entry: entry, from: unique.me.peer)
+            throw RelayFailure.invalid
+        } catch RelayFailure.unauthorized {}
+        do {
+            _ = try await sender.requestHistory([HubHistoryEntry].self, from: unique.me.peer, at: lanAddress)
+            throw RelayFailure.invalid
+        } catch RelayFailure.unauthorized {}
+        guard try !sender.library.existingHistoryIDs().contains(entry.id.uuidString) else { throw RelayFailure.invalid }
+        print("PASS directory-only peers cannot read or cache device history")
         try sender.library.devices.setDirectoryTrust(false, for: secondHub.me.peer.id)
         guard try sender.library.devices.peers().contains(destination.me.peer),
               try !sender.library.devices.peers().contains(unique.me.peer),

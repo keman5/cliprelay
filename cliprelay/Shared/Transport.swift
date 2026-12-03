@@ -521,7 +521,7 @@ final class Exchange {
     }
 
     func pullHistory(from hub: Peer, at address: NWEndpoint? = nil) async throws {
-        guard try library.devices.directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
+        guard try library.devices.isDirectlyPaired(hub.id) else { throw RelayFailure.unauthorized }
         // The first refresh can run before Bonjour publishes its initial results.
         if address == nil, endpoint(for: hub) == nil { try await Task.sleep(for: .seconds(1)) }
         guard let endpoint = address ?? endpoint(for: hub) else { throw RelayFailure.unavailable }
@@ -532,14 +532,13 @@ final class Exchange {
         let cached = try library.existingHistoryIDs()
         for entry in history where !cached.contains(entry.id.uuidString) {
             let clip = try await requestHistory(Clip.self, from: hub, at: endpoint, id: entry.id)
-            guard clip.id == entry.id else { throw RelayFailure.invalid }
             try library.cacheHubClip(clip, entry: entry, from: hub)
         }
         try library.applyHubHistory(history, from: hub)
     }
     func requestHistory<Value: Codable>(_ type: Value.Type, from hub: Peer, at endpoint: NWEndpoint,
                                     id: UUID? = nil) async throws -> Value {
-        guard try library.devices.directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
+        guard try library.devices.isDirectlyPaired(hub.id) else { throw RelayFailure.unauthorized }
         try Task.checkCancellation()
         guard transferAllowed() else { throw RelayFailure.unavailable }
         let request = HistoryRequest(nonce: UUID(), id: id)

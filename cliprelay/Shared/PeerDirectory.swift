@@ -41,6 +41,10 @@ final class PeerDirectory {
         try database.query("SELECT card FROM peers ORDER BY id") { try Codec.read(Peer.self, SQLiteColumn.blob($0, 0)) }
     }
 
+    func isDirectlyPaired(_ id: String) throws -> Bool {
+        try !database.query("SELECT 1 FROM peers WHERE id=?", [.text(id)]) { _ in true }.isEmpty
+    }
+
     func trustedDirectoryDevices() throws -> [Peer] {
         try database.query("SELECT card FROM peers JOIN trusted_directory_devices ON owner=id ORDER BY id") {
             try Codec.read(Peer.self, SQLiteColumn.blob($0, 0))
@@ -50,8 +54,7 @@ final class PeerDirectory {
     func setDirectoryTrust(_ trusted: Bool, for owner: String) throws {
         try database.write {
             if trusted {
-                guard try !database.query("SELECT 1 FROM peers WHERE id=?", [.text(owner)], { _ in true }).isEmpty
-                else { throw RelayFailure.unauthorized }
+                guard try isDirectlyPaired(owner) else { throw RelayFailure.unauthorized }
                 try database.run("INSERT OR IGNORE INTO trusted_directory_devices VALUES(?)", [.text(owner)])
             } else {
                 try removeDirectoryTrust(from: owner)
