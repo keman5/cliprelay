@@ -39,9 +39,16 @@ final class DeliveryQueue {
         try database.run("\(insert) INTO share_send SELECT ?, id FROM effective_peers", [.text(id)])
     }
 
-    func sharedCopySize(_ id: String, to peer: Peer) throws -> Int64? {
-        try database.query("SELECT length(data) FROM clips JOIN share_send USING(id) WHERE id=? AND peer=?",
-                           [.text(id), .text(peer.id)]) { sqlite3_column_int64($0, 0) }.first
+    func prepareSharedCopy(_ id: String, from sender: Identity, to peer: Peer, maxBytes: Int = .max) throws -> Bool {
+        try database.write {
+            let size = try database.query("SELECT length(data) FROM clips JOIN share_send USING(id) WHERE id=? AND peer=?",
+                                          [.text(id), .text(peer.id)]) { sqlite3_column_int64($0, 0) }.first
+            guard let size, size <= maxBytes else { return false }
+            guard let clip = try StoredClip.read(id, from: database) else { throw RelayFailure.invalid }
+            try enqueue(id, to: peer, wire: clip.sealForDelivery(from: sender, to: peer))
+            try completeSharedSend(id, to: peer)
+            return true
+        }
     }
 
     // Library calls this in the transaction that saves the clip and checks the recipients.
@@ -102,11 +109,11 @@ final class DeliveryQueue {
     func sharedSends(_ peer: Peer) throws -> [String] {
         try database.query("SELECT id FROM share_send WHERE peer=? ORDER BY rowid LIMIT 30", [.text(peer.id)]) { SQLiteColumn.text($0, 0) }
     }
-    func completeSharedSend(_ id: String, to peer: Peer) throws {
+    private func completeSharedSend(_ id: String, to peer: Peer) throws {
         try database.run("DELETE FROM share_send WHERE id=? AND peer=?", [.text(id), .text(peer.id)])
     }
 
-    func enqueue(_ id: String, to peer: Peer, wire: Data) throws {
+    private func enqueue(_ id: String, to peer: Peer, wire: Data) throws {
         try database.run("""
             INSERT OR IGNORE INTO pending
             SELECT ?, ?, ? WHERE EXISTS(SELECT 1 FROM effective_peers WHERE id=?)

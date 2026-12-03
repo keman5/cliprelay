@@ -811,6 +811,28 @@ enum QA {
               try reader.deliveries.deliveryStates(targetID) == [second.id: .pending] else { throw RelayFailure.invalid }
         print("PASS targeted history and queue roll back together, and an active send cannot be cancelled")
 
+        let shared = Clip.text("Shared copy to prepare")
+        let sharedID = shared.id.uuidString
+        try writer.save(shared, source: "QA", mode: .sendToPeers)
+        try fixture.run("""
+            CREATE TRIGGER reject_shared_completion BEFORE DELETE ON share_send
+            BEGIN SELECT RAISE(ABORT, 'test rejection'); END
+            """)
+        do {
+            _ = try writer.deliveries.prepareSharedCopy(sharedID, from: sender, to: first)
+            throw RelayFailure.invalid
+        } catch RelayFailure.storage {
+            guard try reader.deliveries.pending(sharedID, peer: first) == nil,
+                  try reader.deliveries.sharedSends(first) == [sharedID] else { throw RelayFailure.invalid }
+        }
+        try fixture.run("DROP TRIGGER reject_shared_completion")
+        guard try writer.deliveries.prepareSharedCopy(sharedID, from: sender, to: first),
+              try reader.deliveries.pending(sharedID, peer: first) != nil,
+              try reader.deliveries.sharedSends(first).isEmpty,
+              try reader.deliveries.sharedSends(second) == [sharedID] else { throw RelayFailure.invalid }
+        try writer.delete(sharedID)
+        print("PASS preparing a shared copy moves just that recipient's queue entry and rolls back on failure")
+
         let hub = try Identity(secret: Data(repeating: 24, count: 32), name: "Hub").peer
         let member = try Identity(secret: Data(repeating: 25, count: 32), name: "Member").peer
         try writer.devices.pair(hub)
@@ -1410,7 +1432,7 @@ enum QA {
               try sender.library.deliveries.pending(id, peer: peer) == nil,
               (try? destination.library.clip(id)) == nil else { throw RelayFailure.invalid }
 
-        guard try sender.library.prepareSharedSend(id, from: sender.me, to: peer) else { throw RelayFailure.invalid }
+        guard try sender.library.deliveries.prepareSharedCopy(id, from: sender.me, to: peer) else { throw RelayFailure.invalid }
         try await sender.flushCopy(id, to: peer, cloud: nil, preparingAtMost: 1_000_000)
         guard try sender.library.deliveries.pending(id, peer: peer) != nil,
               (try? destination.library.clip(id)) == nil else { throw RelayFailure.invalid }

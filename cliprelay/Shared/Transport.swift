@@ -386,7 +386,7 @@ final class Exchange {
             }
             for id in try library.deliveries.sharedSends(peer) {
                 guard transferAllowed() else { break }
-                if try library.prepareSharedSend(id, from: me, to: peer),
+                if try library.deliveries.prepareSharedCopy(id, from: me, to: peer),
                    let item = try library.deliveries.claimPending(id, to: peer, forPull: true) { return item }
             }
             return try Envelope.seal(Data(), from: me, to: peer, purpose: "lan-pull-done")
@@ -557,7 +557,7 @@ final class Exchange {
         for id in try library.deliveries.sharedSends(peer) {
             try Task.checkCancellation()
             guard transferAllowed() else { return }
-            _ = try library.prepareSharedSend(id, from: me, to: peer)
+            _ = try library.deliveries.prepareSharedCopy(id, from: me, to: peer)
         }
     }
 
@@ -570,7 +570,7 @@ final class Exchange {
     func flushCopy(_ id: String, to peer: Peer, cloud: Cloud?, preparingAtMost maxBytes: Int? = nil) async throws {
         try Task.checkCancellation()
         guard transferAllowed() else { return }
-        let prepared = try library.prepareSharedSend(id, from: me, to: peer, maxBytes: maxBytes ?? .max)
+        let prepared = try library.deliveries.prepareSharedCopy(id, from: me, to: peer, maxBytes: maxBytes ?? .max)
         // Extensions only send copies they could prepare within their memory budget.
         guard prepared || maxBytes == nil else { return }
         _ = try await flush(to: peer, cloud: cloud, only: id)

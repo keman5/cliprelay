@@ -205,16 +205,6 @@ final class Library {
             return added
         }
     }
-    func prepareSharedSend(_ id: String, from me: Identity, to peer: Peer, maxBytes: Int = .max) throws -> Bool {
-        return try database.write {
-            if let size = try deliveries.sharedCopySize(id, to: peer), size <= maxBytes {
-                try deliveries.enqueue(id, to: peer, wire: clip(id).sealForDelivery(from: me, to: peer))
-                try deliveries.completeSharedSend(id, to: peer)
-                return true
-            }
-            return false
-        }
-    }
     func clip(_ id: String) throws -> Clip {
         guard let clip = try StoredClip.read(id, from: database) else { throw RelayFailure.invalid }
         return clip
