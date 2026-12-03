@@ -703,6 +703,22 @@ enum QA {
         guard copied == [oldLocal.id.uuidString],
               try migrated.clip(oldLocal.id.uuidString).sourceDevice == local.rawValue else { throw RelayFailure.invalid }
         print("PASS source device persistence and removal of inferred legacy metadata")
+
+        let hub = try Identity(secret: Data(repeating: 29, count: 32), name: "MacBook").peer
+        try migrated.devices.pair(hub)
+        let firstCapture = Date(timeIntervalSince1970: floor(Date.now.timeIntervalSince1970) - 120)
+        var original = Clip.text("Cached history without source metadata")
+        original.date = firstCapture
+        let entry = HubHistoryEntry(id: original.id, pinned: true, expires: nil)
+        try migrated.cacheHubClip(original, entry: entry, from: hub)
+        var replay = original
+        replay.sourceDevice = SourceDevice.macBook.rawValue
+        try migrated.cacheHubClip(replay, entry: entry, from: hub)
+        guard let cached = try migrated.history().first(where: { $0.id == original.id.uuidString }),
+              cached.fromHub, cached.received == true, cached.source == hub.name, cached.pinned,
+              cached.date == firstCapture, cached.sourceDevice == nil,
+              try migrated.clip(original.id.uuidString).sourceDevice == nil else { throw RelayFailure.invalid }
+        print("PASS hub cache preserves capture metadata and the recorded source on repeated fetches")
     }
 
     private static func testOldLibraryMigration(in dir: URL) throws {

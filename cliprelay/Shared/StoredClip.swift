@@ -34,8 +34,8 @@ enum StoredClip {
         return clip
     }
 
-    static func insert(_ clip: Clip, source: String, pinned: Bool = false, key: String,
-                       origin: Origin, captured: Date? = nil, into database: SQLiteConnection) throws {
+    private static func insert(_ clip: Clip, source: String, pinned: Bool = false, key: String,
+                               origin: Origin, captured: Date? = nil, into database: SQLiteConnection) throws {
         var clip = clip
         let received = origin.received
         if received == false { clip.sourceDevice = localSourceDevice(for: clip) }
@@ -47,6 +47,11 @@ enum StoredClip {
                   .text(String((captured ?? clip.date).timeIntervalSince1970)), .text(clip.type),
                   .text(received == true ? "1" : "0"), .text(received.map { $0 ? "1" : "0" } ?? ""),
                   .text(clip.sourceDevice ?? "")])
+    }
+
+    static func insertHubCopy(_ clip: Clip, source: String, pinned: Bool, into database: SQLiteConnection) throws {
+        try clip.validate()
+        try insert(clip, source: source, pinned: pinned, key: clip.historyContentKey, origin: .received, into: database)
     }
 
     // Returns false for an exact-ID replay. Capture metadata belongs to the original stored row.

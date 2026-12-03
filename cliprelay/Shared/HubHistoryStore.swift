@@ -40,11 +40,12 @@ struct HubHistoryStore {
     }
 
     // The caller has already checked trust in the same write transaction.
-    func cache(_ entry: HubHistoryEntry, from hub: Peer, insert: () throws -> Void) throws {
+    func cache(_ clip: Clip, entry: HubHistoryEntry, from hub: Peer) throws {
+        guard clip.id == entry.id else { throw RelayFailure.invalid }
         let id = entry.id.uuidString
         let exists = try database.query("SELECT 1 FROM clips WHERE id=?", [.text(id)]) { _ in true }.first == true
         guard !exists else { return }
-        try insert()
+        try StoredClip.insertHubCopy(clip, source: hub.name, pinned: entry.pinned, into: database)
         try database.run("INSERT INTO hub_history VALUES(?,?,0)", [.text(hub.id), .text(id)])
         try updateHubMetadata(entry)
     }

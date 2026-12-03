@@ -144,12 +144,7 @@ final class Library {
     func cacheHubClip(_ clip: Clip, entry: HubHistoryEntry, from hub: Peer) throws {
         try database.write {
             guard try devices.directPeers().contains(where: { $0.id == hub.id }) else { throw RelayFailure.unauthorized }
-            guard clip.id == entry.id else { throw RelayFailure.invalid }
-            try hubCache.cache(entry, from: hub) {
-                try clip.validate()
-                try StoredClip.insert(clip, source: hub.name, pinned: entry.pinned, key: clip.historyContentKey,
-                                      origin: .received, into: database)
-            }
+            try hubCache.cache(clip, entry: entry, from: hub)
         }
     }
 
