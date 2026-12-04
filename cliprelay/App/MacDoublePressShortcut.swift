@@ -65,12 +65,59 @@ struct MacDoublePressGesture {
     }
 }
 
+struct MacSecureControlGesture {
+    // Quartz includes the IOKit left and right Control flags in its raw state.
+    private static let leftControl = CGEventFlags(rawValue: 0x0001)
+    private static let rightControl = CGEventFlags(rawValue: 0x2000)
+    private static let relevantFlags: CGEventFlags = [
+        .maskControl, leftControl, rightControl, .maskShift, .maskCommand, .maskAlternate, .maskSecondaryFn,
+    ]
+
+    private let key: Int
+    private let pressedFlags: CGEventFlags
+    private var previousFlags: CGEventFlags?
+    private var previousKeyDownCount: UInt32?
+    private var gesture = MacDoublePressGesture()
+
+    init?(key: Int) {
+        switch key {
+        case kVK_Control: pressedFlags = [.maskControl, Self.leftControl]
+        case kVK_RightControl: pressedFlags = [.maskControl, Self.rightControl]
+        default: return nil
+        }
+        self.key = key
+    }
+
+    mutating func receive(flags: CGEventFlags, keyDownCount: UInt32, time: TimeInterval) -> Bool {
+        let current = flags.intersection(Self.relevantFlags)
+        let previous = previousFlags
+        let keyDownOccurred = previousKeyDownCount != keyDownCount
+        previousFlags = current
+        previousKeyDownCount = keyDownCount
+
+        guard let previous, !keyDownOccurred else {
+            gesture = MacDoublePressGesture()
+            return false
+        }
+        guard previous != current else { return false }
+        let pressed = previous.isEmpty && current == pressedFlags
+        let released = previous == pressedFlags && current.isEmpty
+        guard pressed || released else {
+            gesture = MacDoublePressGesture()
+            return false
+        }
+        return gesture.receive(type: .flagsChanged, key: key, flags: pressed ? .control : [], time: time)
+    }
+}
+
 @MainActor final class MacDoublePressMonitor {
     private var gesture = MacDoublePressGesture()
     private var local: Any?
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var key: Int?
+    private var secureControl: MacSecureControlGesture?
+    private var secureInputTimer: Timer?
     var onTrigger: (() -> Void)?
 
     @discardableResult
@@ -79,7 +126,10 @@ struct MacDoublePressGesture {
         if self.key == key, local != nil, !CGPreflightListenEventAccess() { return false }
         stop()
         self.key = key
-        if CGPreflightListenEventAccess(), startGlobalTap() { return true }
+        if CGPreflightListenEventAccess(), startGlobalTap() {
+            startSecureControlPolling(key: key)
+            return true
+        }
         local = NSEvent.addLocalMonitorForEvents(matching: MacDoublePressGesture.eventMask) { [weak self] event in
             self?.receive(type: event.type, key: Int(event.keyCode), flags: event.modifierFlags, time: event.timestamp,
                           isRepeat: event.type == .keyDown && event.isARepeat)
@@ -106,6 +156,34 @@ struct MacDoublePressGesture {
         return true
     }
 
+    private func startSecureControlPolling(key: Int) {
+        guard MacSecureControlGesture(key: key) != nil else { return }
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pollSecureControl(key: key) }
+        }
+        secureInputTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func pollSecureControl(key: Int) {
+        guard IsSecureEventInputEnabled() else {
+            secureControl = nil
+            return
+        }
+        if secureControl == nil {
+            gesture = MacDoublePressGesture()
+            guard CGPreflightListenEventAccess() else { return }
+            secureControl = MacSecureControlGesture(key: key)
+        }
+        // Secure Input can withhold events. Use only the modifier state and an
+        // aggregate key-down count, which lets a Control chord cancel the gesture.
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        let keyDownCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+        if secureControl?.receive(flags: flags, keyDownCount: keyDownCount, time: ProcessInfo.processInfo.systemUptime) == true {
+            onTrigger?()
+        }
+    }
+
     private func receive(_ type: CGEventType, event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             gesture = MacDoublePressGesture()
@@ -125,12 +203,16 @@ struct MacDoublePressGesture {
             gesture = MacDoublePressGesture()
             return
         }
+        secureControl = nil
         if gesture.receive(type: type, key: key, flags: flags, time: time, isRepeat: isRepeat), key == self.key {
             onTrigger?()
         }
     }
 
     func stop() {
+        secureInputTimer?.invalidate()
+        secureInputTimer = nil
+        secureControl = nil
         if let local { NSEvent.removeMonitor(local) }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let tap { CFMachPortInvalidate(tap) }

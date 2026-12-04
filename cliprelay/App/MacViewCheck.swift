@@ -43,6 +43,7 @@ enum MacViewCheck {
         try checkHistoryScroll(in: root.appendingPathComponent("scroll"))
         try checkLongHistorySearch(in: root.appendingPathComponent("long-search"))
         try checkExclusions()
+        try checkSecureControlShortcut()
         let shortcuts = MacMenuController()
         let flags = cmdKey | optionKey | controlKey | shiftKey
         var occupied: EventHotKeyRef?
@@ -572,6 +573,41 @@ enum MacViewCheck {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.35))
         guard state.message == nil else { throw RelayFailure.invalid }
         print("PASS clipboard toast floats above the composer and pauses dismissal while hovered")
+    }
+
+    private static func checkSecureControlShortcut() throws {
+        let left: CGEventFlags = [.maskControl, CGEventFlags(rawValue: 0x0001)]
+        let right: CGEventFlags = [.maskControl, CGEventFlags(rawValue: 0x2000)]
+        typealias Sample = (flags: CGEventFlags, keyDownCount: UInt32, time: TimeInterval)
+
+        func triggers(_ key: Int, _ samples: [Sample]) -> [Int] {
+            guard var gesture = MacSecureControlGesture(key: key) else { return [] }
+            return samples.enumerated().compactMap { index, sample in
+                gesture.receive(flags: sample.flags, keyDownCount: sample.keyDownCount, time: sample.time) ? index : nil
+            }
+        }
+
+        let leftTaps: [Sample] = [([], 1, 0), (left, 1, 0.04), (left, 1, 0.06), ([], 1, 0.08),
+                                  (left, 1, 0.16), ([], 1, 0.20), ([], 1, 0.24)]
+        let rightTaps: [Sample] = [([], 1, 0), (right, 1, 0.04), ([], 1, 0.08), (right, 1, 0.16), ([], 1, 0.20)]
+        let mixedSides: [Sample] = [([], 1, 0), (left, 1, 0.04), ([], 1, 0.08), (right, 1, 0.16), ([], 1, 0.20)]
+        let chord: [Sample] = [([], 1, 0), (left, 1, 0.04), (left, 2, 0.06), ([], 2, 0.08),
+                               (left, 2, 0.16), ([], 2, 0.20)]
+        let withShift: [Sample] = [([], 1, 0), (left, 1, 0.04), (left.union(.maskShift), 1, 0.06),
+                                   (left, 1, 0.08), ([], 1, 0.10), (left, 1, 0.16), ([], 1, 0.20)]
+        let overlapping: [Sample] = [([], 1, 0), (left, 1, 0.04), (left.union(right), 1, 0.06),
+                                     (left, 1, 0.08), ([], 1, 0.10), (left, 1, 0.16), ([], 1, 0.20)]
+        let alreadyHeld: [Sample] = [(left, 1, 0), ([], 1, 0.04), (left, 1, 0.08), ([], 1, 0.12)]
+        let longHold: [Sample] = [([], 1, 0), (left, 1, 0.02), ([], 1, 0.48), (left, 1, 0.54), ([], 1, 0.58)]
+        let slowTaps: [Sample] = [([], 1, 0), (left, 1, 0.02), ([], 1, 0.04), (left, 1, 0.48), ([], 1, 0.52)]
+        guard triggers(kVK_Control, leftTaps) == [5], triggers(kVK_RightControl, rightTaps) == [4],
+              triggers(kVK_Control, rightTaps).isEmpty, triggers(kVK_Control, mixedSides).isEmpty,
+              triggers(kVK_Control, chord).isEmpty, triggers(kVK_Control, withShift).isEmpty,
+              triggers(kVK_Control, overlapping).isEmpty, triggers(kVK_Control, alreadyHeld).isEmpty,
+              triggers(kVK_Control, longHold).isEmpty, triggers(kVK_Control, slowTaps).isEmpty else {
+            throw RelayFailure.invalid
+        }
+        print("PASS Secure Input Control shortcut recognizes two clean taps and rejects chords, mixed sides, and long presses")
     }
 
     @MainActor private static func checkShortcutRecorder(size: NSSize) throws {
