@@ -64,12 +64,14 @@ struct Home: View {
                     .sheet(isPresented: $showingGuide, onDismiss: {
                         guideDismissed = true
                         if model.phoneToast?.action != nil { model.clearPhoneToast() }
+                        model.phoneDidBecomeActive()
                     }) {
                         SetupGuide(model: model, theme: $theme).phoneToasts(model)
                     }
             }
         }
         .phoneToasts(model)
+        .phonePairingAlert(model: model, active: !showingGuide && (!locked || unlocked))
         .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { event in
             if locked, let scene = event.object as? UIWindowScene { HistorySnapshotCover.setHidden(false, in: scene) }
         }

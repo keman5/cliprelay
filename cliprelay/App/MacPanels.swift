@@ -7,33 +7,25 @@ import UniformTypeIdentifiers
 
 struct MacPairingPanel: View {
     @ObservedObject var model: Model
-    var showInvitation = false
-    var selectedNearbyService: String? = nil
+    var autoStart = false
     var onPaired: ((Peer) -> Void)? = nil
 
     var body: some View {
         Form {
-            PairingSettings(model: model, onPaired: onPaired, separateDeviceList: true,
-                            showInvitation: showInvitation, selectedNearbyService: selectedNearbyService)
+            PairingSettings(model: model, onPaired: onPaired, separateDeviceList: true, autoStart: autoStart)
         }
         .formStyle(.grouped)
-        .frame(minWidth: 360, idealWidth: 440, minHeight: 380)
+        .frame(minWidth: 340, idealWidth: 400, minHeight: 280)
         .macFeedbackOverlay(model.macFeedback, copyConfirmation: model.macCopyConfirmation)
     }
 }
 
 struct MacDevicesPanel: View {
     private enum Device: Hashable { case local, paired(String), nearby(String) }
-    private struct PairingSheet: Identifiable {
-        let id = UUID()
-        var invitation = false
-        var service: String? = nil
-    }
 
     @ObservedObject var model: Model
     @AppStorage("mac.deviceNotes") private var notesData = Data()
     @State private var selected = Device.local
-    @State private var pairing: PairingSheet?
     @State private var pendingRevocation: Peer?
     @State private var note = ""
 
@@ -42,21 +34,41 @@ struct MacDevicesPanel: View {
     private var paired: [Peer] { model.peers.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 2)) { _ in
+        TimelineView(.periodic(from: .now, by: 1)) { context in
             let discovered = model.transfer?.discovery.services ?? []
-            let nearby = (model.transfer?.discovery.invitations() ?? [:]).filter { service, _ in
-                !paired.contains { $0.service == service }
-            }
+            let incoming = model.incomingPairings
+            let activeBroadcast = model.outgoingPairing.flatMap { $0.expires > context.date ? $0 : nil }
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     HStack(spacing: 8) {
-                        Button { pairing = PairingSheet(invitation: true) } label: {
-                            Label("显示配对码", systemImage: "qrcode")
-                        }.buttonStyle(.borderedProminent)
-                        Button("输入配对码") { pairing = PairingSheet() }
-                        Spacer(minLength: 0)
+                        if let activeBroadcast {
+                            let seconds = Int(activeBroadcast.expires.timeIntervalSince(context.date).rounded(.up))
+                            ProgressView().controlSize(.small)
+                            Text("正在广播配对… (\(seconds)s)")
+                                .font(.callout.weight(.medium))
+                            Spacer(minLength: 0)
+                            Button("取消配对") { model.cancelPairingBroadcast() }
+                        } else {
+                            Button { model.startPairingBroadcast() } label: {
+                                Label("Pair new device", systemImage: "dot.radiowaves.left.and.right")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .macFeedbackTarget("pairing.status")
+                            Spacer(minLength: 0)
+                        }
                     }
                     .padding(12)
+                    if activeBroadcast != nil {
+                        Text("请在另一台设备上打开随贴，并点击「同意配对」。")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12).padding(.bottom, 10)
+                    } else if let error = model.pairingError, !error.isEmpty {
+                        Text(error)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12).padding(.bottom, 10)
+                    }
                     Divider()
                     ScrollView {
                         LazyVStack(spacing: 5) {
@@ -69,11 +81,12 @@ struct MacDevicesPanel: View {
                                           badge: discovered.contains(peer.service) ? "已配对 · 在线" : "已配对",
                                           tint: .green, noteKey: peer.service)
                             }
-                            ForEach(nearby.keys.sorted(), id: \.self) { service in
-                                deviceRow(.nearby(service), name: nearby[service] ?? service, subtitle: "附近发现",
-                                          symbol: "bonjour", badge: "未配对", tint: .orange, noteKey: service)
+                            ForEach(incoming) { request in
+                                deviceRow(.nearby(request.service), name: request.name, subtitle: "局域网配对请求",
+                                          symbol: request.platform == "ios" ? "iphone" : "laptopcomputer",
+                                          badge: "请求配对", tint: .orange, noteKey: request.service)
                             }
-                            Text("配对时核对两边的设备指纹。备注仅保存在这台 Mac。")
+                            Text("点击「配对新设备」后，局域网内其他已打开随贴的设备会收到提示，点击同意即可完成配对。")
                                 .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 9).padding(.top, 5)
                         }.padding(8)
@@ -93,15 +106,23 @@ struct MacDevicesPanel: View {
                                 deviceDetail(peer, status: discovered.contains(peer.service) ? "已配对 · 在线" : "已配对 · 未在局域网发现")
                             }
                         case .nearby(let service):
-                            if let name = nearby[service] {
-                                Text(name).font(.title3.bold())
-                                Text("附近发现 · 未配对").foregroundStyle(.secondary)
+                            if let request = incoming.first(where: { $0.service == service }) {
+                                Text(request.name).font(.title3.bold())
+                                Text("此设备正在局域网内请求配对。").foregroundStyle(.secondary)
                                 noteEditor(key: service)
-                                Button { pairing = PairingSheet(service: service) } label: {
-                                    Label("核对指纹并配对", systemImage: "bonjour")
-                                }.buttonStyle(.borderedProminent)
-                                Text("也可以在另一台设备输入本机配对码，或扫描二维码。")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                HStack(spacing: 8) {
+                                    Button {
+                                        Task { await model.acceptIncomingPairing(request) }
+                                    } label: {
+                                        Label("Accept", systemImage: "checkmark.circle")
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .disabled(model.acceptingPairingID != nil)
+                                    Button("Decline", role: .cancel) {
+                                        model.declineIncomingPairing(request)
+                                        if let local { select(.local, noteKey: local.service) }
+                                    }
+                                }
                             } else {
                                 Text("此设备已离开局域网").foregroundStyle(.secondary)
                             }
@@ -114,18 +135,8 @@ struct MacDevicesPanel: View {
             }
         }
         .onAppear { note = local.flatMap { notes[$0.service] } ?? "" }
-        .sheet(item: $pairing) { request in
-            VStack(spacing: 0) {
-                HStack {
-                    Text("设备配对").font(.headline)
-                    Spacer()
-                    Button("完成") { pairing = nil }.keyboardShortcut(.cancelAction)
-                }.padding(14)
-                Divider()
-                MacPairingPanel(model: model, showInvitation: request.invitation, selectedNearbyService: request.service) { peer in
-                    select(.paired(peer.id), noteKey: peer.service)
-                }
-            }
+        .onChange(of: model.recentlyPairedPeer) { _, peer in
+            if let peer { select(.paired(peer.id), noteKey: peer.service) }
         }
         .alert("撤销设备信任？", isPresented: Binding(get: { pendingRevocation != nil }, set: { if !$0 { pendingRevocation = nil } }),
                presenting: pendingRevocation) { peer in
@@ -185,10 +196,14 @@ struct MacDevicesPanel: View {
 
             if isLocal {
                 if let port = model.transfer?.listeningPort { LabeledContent("TCP 端口", value: String(port)) }
-                Button { pairing = PairingSheet(invitation: true) } label: {
-                    Label("显示配对码", systemImage: "qrcode")
+                if model.outgoingPairing != nil {
+                    Button("取消配对") { model.cancelPairingBroadcast() }
+                } else {
+                    Button { model.startPairingBroadcast() } label: {
+                        Label("Pair new device", systemImage: "dot.radiowaves.left.and.right")
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
-                .buttonStyle(.borderedProminent)
             } else {
                 PeerAddress(model: model, peer: peer).id(peer.id)
                 HStack {

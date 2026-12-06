@@ -1,7 +1,5 @@
 import SwiftUI
 import UniformTypeIdentifiers
-import CoreImage
-import CoreImage.CIFilterBuiltins
 import ImageIO
 #if os(macOS)
 import AppKit
@@ -9,12 +7,16 @@ import Combine
 #else
 import UIKit
 import AudioToolbox
-import VisionKit
 import Network
 #endif
 
 @MainActor final class Model: ObservableObject {
     @Published var peers: [Peer] = []
+    @Published private(set) var outgoingPairing: PairingCard?
+    @Published private(set) var incomingPairings: [PairingBroadcast] = []
+    @Published private(set) var acceptingPairingID: String?
+    @Published var recentlyPairedPeer: Peer?
+    @Published var pairingError: String?
     @Published var notice = "" {
         didSet {
             #if os(iOS)
@@ -22,6 +24,9 @@ import Network
             #endif
         }
     }
+    var activeIncomingPairing: PairingBroadcast? { incomingPairings.first }
+    private var declinedPairingIDs: Set<String> = []
+    private var outgoingPairingExpiry: Task<Void, Never>?
     private var syncSchedule = SyncSchedule()
     var busy: Bool { syncSchedule.isRunning }
     @Published private(set) var lastTransferRoute: String?
@@ -131,6 +136,10 @@ import Network
                 }
                 #endif
             }
+            x.observePairingBroadcasts { [weak self, weak x] broadcasts in
+                guard let self, let x, self.transfer === x else { return }
+                self.updateIncomingPairings(broadcasts)
+            }
             #if os(iOS)
             if !peers.isEmpty { startNetworking() }
             #else
@@ -167,7 +176,96 @@ import Network
             recordTransfer(route)
         case .deliveryChanged:
             reload()
+        case .paired(let peer):
+            outgoingPairingExpiry?.cancel()
+            outgoingPairing = nil
+            pairingError = nil
+            recentlyPairedPeer = peer
+            incomingPairings.removeAll { $0.service == peer.service }
+            reload()
+            let message = String(localized: "Paired with \(peer.name)")
+            #if os(macOS)
+            showMacFeedback(message, at: "pairing.status")
+            #else
+            showPhoneToast(message)
+            #endif
         }
+    }
+
+    private func updateIncomingPairings(_ broadcasts: [PairingBroadcast]) {
+        let pairedServices = Set(peers.map(\.service))
+        let filtered = broadcasts.filter { !pairedServices.contains($0.service) && !declinedPairingIDs.contains($0.id) }
+        if incomingPairings != filtered { incomingPairings = filtered }
+    }
+
+    func startPairingBroadcast() {
+        guard ClipRelayPreferences.discoveryEnabled else {
+            pairingError = ClipRelayPreferences.localized("Turn on LAN Discovery in Settings to pair nearby devices.")
+            return
+        }
+        startNetworking()
+        do {
+            guard let transfer else { throw RelayFailure.unavailable }
+            let card = try transfer.makePairingCard()
+            transfer.offerPairing(card, autoApprove: true)
+            outgoingPairingExpiry?.cancel()
+            outgoingPairing = card
+            recentlyPairedPeer = nil
+            pairingError = nil
+            let challenge = card.challenge
+            let duration = max(0, card.expires.timeIntervalSinceNow)
+            outgoingPairingExpiry = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(duration)) } catch { return }
+                guard let self, self.outgoingPairing?.challenge == challenge else { return }
+                self.outgoingPairing = nil
+                self.pairingError = ClipRelayPreferences.localized("Pairing request timed out. Try again.")
+            }
+        } catch {
+            pairingError = error.localizedDescription
+        }
+    }
+
+    func cancelPairingBroadcast() {
+        outgoingPairingExpiry?.cancel()
+        outgoingPairingExpiry = nil
+        if let card = outgoingPairing {
+            transfer?.offerPairing(nil, replacing: card.challenge)
+        }
+        outgoingPairing = nil
+        pairingError = nil
+    }
+
+    func acceptIncomingPairing(_ request: PairingBroadcast) async {
+        guard acceptingPairingID == nil, let transfer else { return }
+        acceptingPairingID = request.id
+        pairingError = nil
+        defer { acceptingPairingID = nil }
+        do {
+            let peer = try await transfer.acceptPairingBroadcast(from: request.service)
+            cancelPairingBroadcast()
+            incomingPairings.removeAll { $0.service == request.service }
+            recentlyPairedPeer = peer
+            reload()
+            let message = String(localized: "Paired with \(peer.name)")
+            #if os(macOS)
+            showMacFeedback(message, at: "pairing.status")
+            #else
+            showPhoneToast(message)
+            #endif
+        } catch {
+            let message = ClipRelayPreferences.localized("Could not complete pairing. Please try again.")
+            pairingError = message
+            #if os(macOS)
+            showMacFeedback(message, at: "pairing.status")
+            #else
+            notice = message
+            #endif
+        }
+    }
+
+    func declineIncomingPairing(_ request: PairingBroadcast) {
+        declinedPairingIDs.insert(request.id)
+        incomingPairings.removeAll { $0.id == request.id }
     }
 
     func recordTransfer(_ route: Exchange.DeliveryRoute) {
@@ -236,8 +334,13 @@ import Network
 
     func phoneDidBecomeActive() {
         reload()
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--history-ui-qa") { return }
+        #endif
+        if !peers.isEmpty || UserDefaults.standard.bool(forKey: "setupGuide.dismissed") {
+            startNetworking()
+        }
         guard !peers.isEmpty else { return }
-        startNetworking()
         transfer?.announceForeground()
         retryPhoneSync()
     }
@@ -652,29 +755,3 @@ struct ClipboardPreview: View {
         }.padding(20).frame(idealWidth:460,idealHeight:360)
     }
 }
-struct QR:View {
-    let content:String
-    var body:some View {
-        let filter=CIFilter.qrCodeGenerator();let _ = filter.setValue(Data(content.utf8),forKey:"inputMessage")
-        if let ci=filter.outputImage,let cg=CIContext().createCGImage(ci,from:ci.extent) {
-            Image(decorative:cg,scale:1).interpolation(.none).resizable().scaledToFit().frame(width:190,height:190).padding(8).background(.white)
-        }
-    }
-}
-#if os(iOS)
-struct Scanner:UIViewControllerRepresentable {
-    let found:(String)->Void
-    func makeCoordinator()->Coordinator { Coordinator(found) }
-    func makeUIViewController(context:Context)->DataScannerViewController {
-        let vc=DataScannerViewController(recognizedDataTypes:[.barcode(symbologies:[.qr])]);vc.delegate=context.coordinator;try? vc.startScanning();return vc
-    }
-    func updateUIViewController(_ uiViewController:DataScannerViewController,context:Context){}
-    final class Coordinator:NSObject,DataScannerViewControllerDelegate {
-        let found:(String)->Void
-        init(_ found:@escaping(String)->Void){self.found=found}
-        func dataScanner(_ dataScanner:DataScannerViewController,didAdd addedItems:[RecognizedItem],allItems:[RecognizedItem]){
-            for item in addedItems {if case .barcode(let b)=item,let value=b.payloadStringValue {dataScanner.stopScanning();found(value);return}}
-        }
-    }
-}
-#endif

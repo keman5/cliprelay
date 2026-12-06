@@ -2,6 +2,15 @@ import Foundation
 import Network
 import dnssd
 
+struct PairingBroadcast: Equatable, Identifiable {
+    let service: String
+    let name: String
+    let challenge: String
+    let platform: String?
+
+    var id: String { "\(service):\(challenge)" }
+}
+
 final class LANDiscovery {
     static let serviceInfoKey = "ClipRelayBonjourService"
     static let serviceType: String = {
@@ -20,9 +29,11 @@ final class LANDiscovery {
     private var foregroundTokens: [String: String] = [:]
     private var nearby: [String: String] = [:]
     private var phoneInvitations: Set<String> = []
+    private var broadcasts: [PairingBroadcast] = []
     private var localNetworkDenied = false
 
     @MainActor fileprivate var didDiscover: ((Set<String>) -> Void)?
+    @MainActor fileprivate var didUpdatePairingBroadcasts: (([PairingBroadcast]) -> Void)?
 
     init(ownService: String) {
         self.ownService = ownService
@@ -32,6 +43,7 @@ final class LANDiscovery {
 
     var services: Set<String> { queue.sync { Set(endpoints.keys) } }
     var isLocalNetworkDenied: Bool { queue.sync { localNetworkDenied } }
+    var pairingBroadcasts: [PairingBroadcast] { queue.sync { broadcasts } }
 
     func invitations(macOnly: Bool = false) -> [String: String] {
         queue.sync { macOnly ? nearby.filter { !phoneInvitations.contains($0.key) } : nearby }
@@ -74,7 +86,12 @@ final class LANDiscovery {
         foregroundTokens.removeAll()
         nearby.removeAll()
         phoneInvitations.removeAll()
+        let hadBroadcasts = !broadcasts.isEmpty
+        broadcasts.removeAll()
         localNetworkDenied = false
+        if hadBroadcasts {
+            DispatchQueue.main.async { [weak self] in self?.didUpdatePairingBroadcasts?([]) }
+        }
     }
 
     private func startBrowser() {
@@ -95,6 +112,7 @@ final class LANDiscovery {
             var next: [String: Set<NWEndpoint>] = [:]
             var nearby: [String: String] = [:]
             var phones: Set<String> = []
+            var nextBroadcasts: [String: PairingBroadcast] = [:]
             var tokens: [String: String] = [:]
             for result in results {
                 guard case .service(let name, let type, let domain, _) = result.endpoint else { continue }
@@ -106,23 +124,34 @@ final class LANDiscovery {
                 }
                 if let label = txt["pair"], !label.isEmpty {
                     nearby[name] = label
-                    if txt["platform"] == "ios" { phones.insert(name) }
+                    let platform = txt["platform"]
+                    if platform == "ios" { phones.insert(name) }
+                    let challenge = txt["pair_id"].flatMap { $0.isEmpty ? nil : $0 } ?? label
+                    nextBroadcasts[name] = PairingBroadcast(service: name, name: label, challenge: challenge, platform: platform)
                 }
             }
             let added = Set(next.keys).subtracting(self.endpoints.keys).subtracting([self.ownService])
             let foregrounded = tokens.compactMap { name, token in
                 self.foregroundTokens[name] == token ? nil : name
             }
+            let sortedBroadcasts = nextBroadcasts.values.sorted {
+                if $0.name != $1.name { return $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                return $0.service < $1.service
+            }
+            let broadcastsChanged = sortedBroadcasts != self.broadcasts
             self.endpoints = next
             self.foregroundTokens = tokens
             self.nearby = nearby
             self.phoneInvitations = phones
+            self.broadcasts = sortedBroadcasts
             let online = added.union(foregrounded)
-            guard !online.isEmpty else { return }
-            DispatchQueue.main.async { [weak self, weak browser] in
-                guard let self, let browser,
-                      self.queue.sync(execute: { self.browser === browser }) else { return }
-                self.didDiscover?(online)
+            if !online.isEmpty || broadcastsChanged {
+                DispatchQueue.main.async { [weak self, weak browser] in
+                    guard let self, let browser,
+                          self.queue.sync(execute: { self.browser === browser }) else { return }
+                    if !online.isEmpty { self.didDiscover?(online) }
+                    if broadcastsChanged { self.didUpdatePairingBroadcasts?(sortedBroadcasts) }
+                }
             }
         }
         self.browser = browser
@@ -137,6 +166,15 @@ extension Exchange {
             guard let self, let peers = try? self.library.devices.peers() else { return }
             let online = peers.filter { services.contains($0.service) }
             if !online.isEmpty { receive(online) }
+        }
+    }
+
+    @MainActor
+    func observePairingBroadcasts(_ receive: @escaping @MainActor ([PairingBroadcast]) -> Void) {
+        discovery.didUpdatePairingBroadcasts = { [weak self] broadcasts in
+            guard let self else { return }
+            let pairedServices = Set(((try? self.library.devices.peers()) ?? []).map(\.service))
+            receive(broadcasts.filter { !pairedServices.contains($0.service) })
         }
     }
 }

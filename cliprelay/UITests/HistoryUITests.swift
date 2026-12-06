@@ -2,6 +2,37 @@ import XCTest
 import UIKit
 
 final class HistoryUITests: XCTestCase {
+    @MainActor func testRemovePairedDeviceReturnsToDevicesAndShowsToast() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--history-ui-qa", "--fixture-history", "-AppleLanguages", "(en)",
+                               "-setupGuide.dismissed", "YES", "-ui.language", "en"]
+        app.launch()
+        app.tabBars.buttons["Devices"].tap()
+
+        let peer = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'device.detail.'")).firstMatch
+        for _ in 0..<3 where !peer.isHittable { app.swipeUp() }
+        XCTAssertTrue(peer.isHittable)
+        peer.tap()
+        let detail = app.navigationBars["Studio Mac"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+
+        let remove = app.buttons["Remove device"]
+        for _ in 0..<3 where !remove.isHittable { app.swipeUp() }
+        XCTAssertTrue(remove.isHittable)
+        remove.tap()
+        app.buttons["phone.toast.cancel"].tap()
+        XCTAssertTrue(detail.exists)
+
+        remove.tap()
+        app.buttons["phone.toast.confirm"].tap()
+        XCTAssertTrue(app.navigationBars["Devices"].waitForExistence(timeout: 5))
+        let toast = app.buttons["phone.toast.copy"]
+        XCTAssertTrue(toast.waitForExistence(timeout: 3))
+        XCTAssertEqual(toast.label, "Device removed")
+        XCTAssertFalse(peer.exists)
+    }
+
     @MainActor func testPauseAndResumeFromDevices() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -454,13 +485,13 @@ final class HistoryUITests: XCTestCase {
 
         let tabs = app.tabBars.firstMatch
         tabs.buttons["Devices"].tap()
-        XCTAssertTrue(app.buttons["Show pairing code"].waitForExistence(timeout: 3))
-        app.buttons["Show pairing code"].tap()
-        let cancelInvitation = app.buttons["Cancel invitation"]
-        for _ in 0..<3 where !cancelInvitation.isHittable { app.swipeUp() }
-        XCTAssertTrue(cancelInvitation.waitForExistence(timeout: 3))
-        app.buttons["Cancel invitation"].tap()
-        XCTAssertFalse(app.buttons["Cancel invitation"].exists)
+        XCTAssertTrue(app.buttons["Pair new device"].waitForExistence(timeout: 3))
+        app.buttons["Pair new device"].tap()
+        let cancelPairing = app.buttons["Cancel pairing"]
+        for _ in 0..<3 where !cancelPairing.isHittable { app.swipeUp() }
+        XCTAssertTrue(cancelPairing.waitForExistence(timeout: 3))
+        app.buttons["Cancel pairing"].tap()
+        XCTAssertFalse(app.buttons["Cancel pairing"].exists)
 
         let sync = app.buttons["Sync now"]
         for _ in 0..<6 where !sync.isHittable { app.swipeUp() }

@@ -28,6 +28,7 @@ final class Exchange {
     private var connections = 0
     private var foregroundToken: String?
     private var invitation: PairingCard?
+    private var autoApprovePairing = false
     private var pairingRequest: (code: String, request: PairingRequest, peer: Peer, receipt: String?)?
     private var pairingAttempts = 0
     private let forwardingAllowed: () -> Bool
@@ -42,6 +43,7 @@ final class Exchange {
         case received(route: DeliveryRoute, clipID: String)
         case sent(DeliveryRoute)
         case deliveryChanged
+        case paired(Peer)
     }
 
     @MainActor var onEvent: ((Event) -> Void)?
@@ -90,12 +92,11 @@ final class Exchange {
             switch state {
             case .ready:
                 guard let port = listener.port else { return }
-                let inviting = self.invitation != nil
                 DispatchQueue.main.async {
                     guard self.io.sync(execute: { self.listener === listener }) else { return }
                     self.listenerChanged?(nil)
                     guard ClipRelayPreferences.discoveryEnabled else { return }
-                    self.publishLAN(port.rawValue, inviting: inviting)
+                    self.publishLAN(port.rawValue, challenge: self.io.sync { self.invitation?.challenge })
                 }
             case .failed(let error):
                 listener.cancel()
@@ -130,23 +131,23 @@ final class Exchange {
         return listener
     }
 
-    private func publishLAN(_ port: UInt16, inviting: Bool) {
+    private func publishLAN(_ port: UInt16, challenge: UUID?) {
         guard advertisement == nil else { return }
         let service = NetService(domain: LANDiscovery.domain, type: LANDiscovery.serviceType + ".", name: me.peer.service, port: Int32(port))
         advertisement = service
+        setPairingTXT(challenge)
         service.publish()
-        setPairingTXT(inviting)
     }
 
     @MainActor func announceForeground() {
         foregroundToken = UUID().uuidString
-        setPairingTXT(io.sync { invitation != nil })
+        setPairingTXT(io.sync { invitation?.challenge })
     }
 
     func setLANDiscovery(_ enabled: Bool) {
         if enabled {
             discovery.start()
-            if let listeningPort { publishLAN(listeningPort, inviting: io.sync { invitation != nil }) }
+            if let listeningPort { publishLAN(listeningPort, challenge: io.sync { invitation?.challenge }) }
         } else {
             advertisement?.stop()
             advertisement = nil
@@ -197,33 +198,38 @@ final class Exchange {
         let linkLocal = addresses.filter { $0.hasPrefix("169.254.") }
         return try PairingCard(me.peer, addresses: routed + linkLocal)
     }
-    func offerPairing(_ card: PairingCard?, replacing challenge: UUID? = nil) {
+    func offerPairing(_ card: PairingCard?, replacing challenge: UUID? = nil, autoApprove: Bool = false) {
         io.sync {
             if let challenge, invitation?.challenge != challenge { return }
             invitation = card
+            autoApprovePairing = card != nil && autoApprove
             pairingRequest = nil
             pairingAttempts = 0
-            advertisePairing(card != nil)
+            advertisePairing(card?.challenge)
             if let card {
                 io.asyncAfter(deadline: .now() + max(0, card.expires.timeIntervalSinceNow)) { [weak self] in
                     guard let self, self.invitation?.challenge == card.challenge else { return }
                     self.invitation = nil
+                    self.autoApprovePairing = false
                     self.pairingRequest = nil
-                    self.advertisePairing(false)
+                    self.advertisePairing(nil)
                 }
             }
         }
     }
-    private func advertisePairing(_ active: Bool) {
-        DispatchQueue.main.async { [weak self] in self?.setPairingTXT(active) }
+    private func advertisePairing(_ challenge: UUID?) {
+        DispatchQueue.main.async { [weak self] in self?.setPairingTXT(challenge) }
     }
-    private func setPairingTXT(_ active: Bool) {
+    private func setPairingTXT(_ challenge: UUID?) {
         var record: [String: Data] = [:]
         if let foregroundToken { record["foreground"] = Data(foregroundToken.utf8) }
-        if active {
+        if let challenge {
             record["pair"] = Data(me.peer.name.prefix(50).utf8)
+            record["pair_id"] = Data(challenge.uuidString.utf8)
             #if os(iOS)
             record["platform"] = Data("ios".utf8)
+            #else
+            record["platform"] = Data("mac".utf8)
             #endif
         }
         advertisement?.setTXTRecord(NetService.data(fromTXTRecord: record))
@@ -246,7 +252,7 @@ final class Exchange {
             let receipt = try pending.request.approve(at: me, card: invitation)
             try library.devices.pair(peer)
             pairingRequest?.receipt = receipt
-            advertisePairing(false)
+            advertisePairing(nil)
             return receipt
         }
     }
@@ -262,8 +268,30 @@ final class Exchange {
         pairingAttempts += 1
         let request = try PairingRequest.parse(code)
         let peer = try request.verify(at: me, card: invitation)
+        if autoApprovePairing {
+            let receipt = try request.approve(at: me, card: invitation)
+            try library.devices.pair(peer)
+            pairingRequest = (code, request, peer, receipt)
+            autoApprovePairing = false
+            advertisePairing(nil)
+            emit(.paired(peer))
+            return Data(receipt.utf8)
+        }
         pairingRequest = (code, request, peer, nil)
         return Data("pending".utf8)
+    }
+    func acceptPairingBroadcast(from service: String) async throws -> Peer {
+        let cardCode = try await fetchPairing(service)
+        let card = try PairingCard.parse(cardCode)
+        let owner = try Peer.parse(card.device)
+        guard owner.id != me.peer.id else { throw RelayFailure.invalid }
+        let request = try PairingRequest(from: me, card: card)
+        let requestCode = try request.code()
+        let reply = try await sendPairingRequest(requestCode, card: card)
+        guard reply.code != "pending" else { throw RelayFailure.unavailable }
+        let peer = try request.accept(reply.code, at: me, card: card)
+        try library.devices.pair(peer, address: reply.address)
+        return peer
     }
     func fetchPairing(_ service: String) async throws -> String {
         let code = try await pairingMessage("invite", service: service)

@@ -148,6 +148,7 @@ build_target() {
   local platform=$1 scheme=$2 destination=$3
   shift 3
   local data_path="$build_root/$platform"
+  rm -rf "$data_path/Build/Products"
   xcodebuild -quiet -project ClipRelay.xcodeproj -scheme "$scheme" -configuration Debug \
     -destination "$destination" -derivedDataPath "$data_path" \
     SYMROOT="$data_path/Build/Products" OBJROOT="$data_path/Build/Intermediates.noindex" \
@@ -248,7 +249,14 @@ if [[ "$mode" == --simulator ]]; then
   build_target ios ClipRelayPhone "id=$sim"
 fi
 target=/Applications/ClipRelay.app
-if [[ -d "$target" && "$(defaults read "$target/Contents/Info" CFBundleIdentifier)" != cc.macseek.cliprelay.mac ]]; then exit 1; fi
+if [[ -d "$target" ]]; then
+  [[ "$(defaults read "$target/Contents/Info" CFBundleIdentifier)" == cc.macseek.cliprelay.mac ]] || exit 1
+  installed_team=$(codesign -dvv "$target" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+  built_team=$(codesign -dvv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+  installed_signer=$(codesign -dvv "$target" 2>&1 | sed -n 's/^Authority=//p' | head -1)
+  built_signer=$(codesign -dvv "$app" 2>&1 | sed -n 's/^Authority=//p' | head -1)
+  [[ -n "$installed_team" && "$installed_team" == "$built_team" && -n "$installed_signer" && "$installed_signer" == "$built_signer" ]] || { echo 'Signing identity changed; installation stopped.' >&2; exit 1; }
+fi
 stage=$(mktemp -d /Applications/.cliprelay-install.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 ditto "$app" "$stage/ClipRelay.app"

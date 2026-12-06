@@ -832,10 +832,11 @@ enum MacViewCheck {
         let menu = MacMenuController()
         var openedPages: [MacWorkspace.Page?] = []
         menu.configure(model: model) { [weak menu] in openedPages.append(menu?.requestedPage) }
-        menu.showWorkspace(on: .privacy)
+        var completionSawWindow = false
+        menu.showWorkspace(on: .privacy) { completionSawWindow = openedPages == [.privacy] }
         guard openedPages.isEmpty else { throw RelayFailure.invalid }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
-        guard openedPages == [.privacy] else { throw RelayFailure.invalid }
+        guard openedPages == [.privacy], completionSawWindow else { throw RelayFailure.invalid }
 
         let statusMenu = menu.makeStatusMenu()
         let expectedItems: [(String, MacWorkspace.Page?)] = [

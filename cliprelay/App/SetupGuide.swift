@@ -54,7 +54,14 @@ struct SetupGuide: View {
             }
         }
         .onAppear { if stage == .keyboard && challenge == nil { resumeTest() } }
-        .onDisappear(perform: clearTest)
+        .onDisappear {
+            clearTest()
+            model.cancelPairingBroadcast()
+        }
+        .phonePairingAlert(model: model, active: stage == .pairing)
+        .onChange(of: model.recentlyPairedPeer) { _, peer in
+            if stage == .pairing, let peer { newlyPaired = peer }
+        }
         .onChange(of: phase) { _, phase in
             guard stage == .keyboard else { return }
             if phase == .background { clearTest() }

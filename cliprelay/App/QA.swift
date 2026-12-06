@@ -1302,6 +1302,29 @@ enum QA {
               try hub.library.devices.peers().contains(disabled.me.peer) else { throw RelayFailure.invalid }
         hub.offerPairing(nil)
         try hub.library.unpair(disabled.me.peer)
+        try disabled.library.unpair(hub.me.peer)
+        var autoPairedPeer: Peer?
+        let previousHubEvent = hub.onEvent
+        hub.onEvent = {
+            if case .paired(let peer) = $0 { autoPairedPeer = peer }
+            previousHubEvent?($0)
+        }
+        let broadcastCard = try PairingCard(hub.me.peer, addresses: ["127.0.0.1:48233"])
+        hub.offerPairing(broadcastCard, autoApprove: true)
+        let broadcastRequest = try PairingRequest(from: disabled.me, card: broadcastCard)
+        let broadcastReply = try await disabled.sendPairingRequest(try broadcastRequest.code(), card: broadcastCard)
+        let autoPairedHub = try broadcastRequest.accept(broadcastReply.code, at: disabled.me, card: broadcastCard)
+        let pairEventDeadline = ContinuousClock.now + .seconds(2)
+        while autoPairedPeer == nil {
+            guard ContinuousClock.now < pairEventDeadline else { throw RelayFailure.unavailable }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard autoPairedHub == hub.me.peer,
+              autoPairedPeer == disabled.me.peer,
+              try hub.library.devices.peers().contains(disabled.me.peer) else { throw RelayFailure.invalid }
+        hub.onEvent = previousHubEvent
+        try hub.library.unpair(disabled.me.peer)
+        print("PASS broadcast pairing auto-approves on accept and emits paired event")
         let clip = Clip(name: "10 MB across hub.bin", type: "public.data", bytes: Data(repeating: 73, count: Clip.limit))
         let id = clip.id.uuidString
         let wire = try Envelope.seal(Codec.pack(clip), from: sender.me, to: destination.me.peer)
@@ -1586,6 +1609,17 @@ enum QA {
         let guestIdentity = try Identity(secret: Curve25519.KeyAgreement.PrivateKey().rawRepresentation, name: "Unpaired discovery device")
         let guest = Exchange(try Library(mac.library.root.appendingPathComponent("unpaired")), guestIdentity)
         try guest.start(port: 48244)
+        let immediateCard = try guest.makePairingCard()
+        guest.offerPairing(immediateCard, autoApprove: true)
+        let pairingDeadline = ContinuousClock.now + .seconds(10)
+        while !mac.discovery.pairingBroadcasts.contains(where: { $0.service == guest.me.peer.service && $0.challenge == immediateCard.challenge.uuidString }) {
+            guard ContinuousClock.now < pairingDeadline else { throw RelayFailure.unavailable }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let discoveredCard = try PairingCard.parse(await mac.fetchPairing(guest.me.peer.service))
+        guard discoveredCard.challenge == immediateCard.challenge else { throw RelayFailure.invalid }
+        guest.offerPairing(nil, replacing: immediateCard.challenge)
+        print("PASS pairing broadcast sent immediately after starting the listener")
         let discoveryDeadline = ContinuousClock.now + .seconds(5)
         while !mac.discovery.services.contains(guest.me.peer.service) {
             guard ContinuousClock.now < discoveryDeadline else { throw RelayFailure.unavailable }

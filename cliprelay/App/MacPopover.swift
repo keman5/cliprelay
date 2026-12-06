@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import Carbon
+import Combine
 import SwiftUI
 
 struct MenuContent: View {
@@ -39,14 +40,20 @@ struct MenuContent: View {
         return VStack(spacing: 0) {
             if pairing {
                 HStack(spacing: 9) {
-                    icon("chevron.left", "Back") { pairing = false }
-                    Text("Scan pairing QR code").font(.system(size: 17, weight: .bold))
+                    icon("chevron.left", "Back") {
+                        model.cancelPairingBroadcast()
+                        pairing = false
+                    }
+                    Text("Pair device").font(.system(size: 17, weight: .bold))
                     Spacer()
-                    icon("xmark", "Close", action: close)
+                    icon("xmark", "Close") {
+                        model.cancelPairingBroadcast()
+                        close()
+                    }
                 }
                 .padding(14)
                 ScrollView {
-                    MacPairingPanel(model: model, showInvitation: true)
+                    MacPairingPanel(model: model, autoStart: true)
                 }
             } else {
                 if detail != nil {
@@ -94,7 +101,7 @@ struct MenuContent: View {
         .onReceive(model.$macHistoryRows) { session.update($0) }
         .onExitCommand {
             if searching { searching = false }
-            else if pairing { pairing = false }
+            else if pairing { model.cancelPairingBroadcast(); pairing = false }
             else if detail != nil { selectedID = nil }
             else { close() }
         }
@@ -121,7 +128,7 @@ struct MenuContent: View {
             .background(palette.raised, in: Capsule())
             .overlay { Capsule().strokeBorder(palette.line) }
             if !model.peers.isEmpty {
-                icon("qrcode.viewfinder", "Scan pairing QR code") { pairing = true }
+                icon("dot.radiowaves.left.and.right", "Pair device") { pairing = true }
             }
             icon("arrow.up.right.square", "Open ClipRelay", action: openMain)
             icon("xmark", "Close", action: close)
@@ -259,7 +266,7 @@ struct MenuContent: View {
                 VStack(alignment: .leading, spacing: 3) {
                     if model.peers.isEmpty {
                         Button { pairing = true } label: {
-                            Label("Connect a device", systemImage: "qrcode.viewfinder")
+                            Label("Connect a device", systemImage: "dot.radiowaves.left.and.right")
                         }
                     } else {
                         if let device = nearby.first, nearby.count == 1 {
@@ -479,6 +486,8 @@ struct MacMenuPointerExit: NSViewRepresentable {
     private var globalClickMonitor: Any?
     private var copyToast: MacCopyToastPanel?
     private var copyToastTask: Task<Void, Never>?
+    private var pairingRequestPanel: MacPairingRequestPanel?
+    private var pairingSubscription: AnyCancellable?
     private var hotKey: EventHotKeyRef?
     private var registeredShortcut: MacMenuShortcut?
     private var hotKeyID: UInt32 = 0
@@ -494,6 +503,12 @@ struct MacMenuPointerExit: NSViewRepresentable {
         self.model = model
         model.menuController = self
         self.openMain = openMain
+        pairingSubscription = model.$incomingPairings
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.syncPairingRequestPanel()
+            }
+        syncPairingRequestPanel()
         guard status == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = MacStatusIcon.image
@@ -642,7 +657,7 @@ struct MacMenuPointerExit: NSViewRepresentable {
         showWorkspace(on: nil)
     }
 
-    func showWorkspace(on page: MacWorkspace.Page?) {
+    func showWorkspace(on page: MacWorkspace.Page?, completion: (() -> Void)? = nil) {
         // Let AppKit finish dispatching the menu action before closing its host.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated {
@@ -660,6 +675,7 @@ struct MacMenuPointerExit: NSViewRepresentable {
                         window.makeKeyAndOrderFront(nil)
                     }
                 }
+                completion?()
             }
         }
     }
@@ -778,6 +794,104 @@ struct MacMenuPointerExit: NSViewRepresentable {
                 self.close()
             }
         }
+    }
+
+    private func syncPairingRequestPanel() {
+        #if DEBUG
+        if QA.active { return }
+        #endif
+        guard let model, let request = model.activeIncomingPairing else {
+            pairingRequestPanel?.orderOut(nil)
+            pairingRequestPanel = nil
+            return
+        }
+        if pairingRequestPanel?.requestID == request.id { return }
+        pairingRequestPanel?.orderOut(nil)
+        let prompt = MacPairingRequestPanel(model: model, request: request)
+        let screen = statusButton?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first
+        if let frame = screen?.visibleFrame {
+            let size = prompt.frame.size
+            let x = frame.maxX - size.width - 16
+            let y = frame.maxY - 16
+            prompt.setFrameTopLeftPoint(NSPoint(x: max(frame.minX + 12, x), y: y))
+        }
+        pairingRequestPanel = prompt
+        showWorkspace(on: .devices) { [weak self, weak prompt] in
+            guard let self, let prompt, self.pairingRequestPanel === prompt,
+                  self.model?.activeIncomingPairing?.id == request.id else { return }
+            prompt.orderFrontRegardless()
+        }
+    }
+}
+
+@MainActor final class MacPairingRequestPanel: NSPanel {
+    let requestID: String
+
+    init(model: Model, request: PairingBroadcast) {
+        self.requestID = request.id
+        let host = NSHostingView(rootView: MacPairingRequestCard(model: model, request: request).modifier(MacAppearance()))
+        let size = host.fittingSize
+        super.init(contentRect: NSRect(origin: .zero, size: size),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        level = .floating
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        hidesOnDeactivate = false
+        contentView = host
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+private struct MacPairingRequestCard: View {
+    @ObservedObject var model: Model
+    let request: PairingBroadcast
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let palette = MacPalette(scheme)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: request.platform == "ios" ? "iphone" : "laptopcomputer")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 36, height: 36)
+                    .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Pairing request")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(palette.text)
+                    Text("\(request.name) wants to pair with this device to sync your clipboard.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                if model.acceptingPairingID == request.id {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Decline") {
+                        model.declineIncomingPairing(request)
+                    }
+                    .controlSize(.regular)
+                    Button("Accept") {
+                        Task { await model.acceptIncomingPairing(request) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .disabled(model.acceptingPairingID != nil)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 320)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(palette.line) }
     }
 }
 
