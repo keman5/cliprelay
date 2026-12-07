@@ -92,6 +92,7 @@ struct Home: View {
                 unlocked = false
                 model.notice = ""
                 model.clearPhoneToast()
+                model.phoneDidEnterBackground()
             }
         }
         .onChange(of: locked) { _, _ in unlocked = false; model.clearPhoneToast() }
@@ -189,31 +190,55 @@ struct Home: View {
     }
 
     private var cloudSettings: some View {
-        Section("Cloud relay"){
-            Toggle("Enable cloud",isOn:$enabled)
-            TextField("HTTPS address",text:$address)
+        Section {
+            Toggle("启用在线中心网关", isOn: $enabled)
+            TextField("网关地址 (HTTPS)", text: $address)
                 .modifier(SettingsInputFocus())
-            SecureField("Relay credential",text:$credential)
+            SecureField("中枢凭证", text: $credential)
                 .modifier(SettingsInputFocus())
-            Button("Save relay credential"){
-                model.operation{try Cloud.saveCredential(credential, at: address); credential = ""}
+            Button("保存中枢凭证") {
+                model.operation { try Cloud.saveCredential(credential, at: address); credential = "" }
                 if model.notice.isEmpty { model.notice = ClipRelayPreferences.localized("Saved") }
             }.disabled(credential.isEmpty)
+            Button("从剪贴板导入中枢配置") {
+                model.operation {
+                    guard let raw = UIPasteboard.general.string else { throw RelayFailure.invalid }
+                    address = try Cloud.importHubConfiguration(raw)
+                    enabled = true
+                    credential = ""
+                }
+                if model.notice.isEmpty { model.notice = ClipRelayPreferences.localized("已导入中枢配置") }
+            }
+            Button("复制中枢配置") {
+                model.operation {
+                    let code = try Cloud.exportHubConfiguration(at: address)
+                    try systemCopy(.text(code))
+                }
+                if model.notice.isEmpty { model.notice = ClipRelayPreferences.localized("已复制中枢配置") }
+            }
             Button("测试连接") {
                 Task {
                     do {
                         guard let identity = model.transfer?.me else { throw RelayFailure.storage }
-                        _ = try await Cloud.saved(at: address).list(identity, nil)
-                        model.notice = ClipRelayPreferences.localized("Relay connected")
+                        let cloud = try Cloud.saved(at: address)
+                        let status = try await cloud.gatewayStatus()
+                        if status == nil { _ = try await cloud.list(identity, nil) }
+                        if let status {
+                            model.notice = String(localized: "网关连接正常 · 保留 \(status.retentionDays) 天")
+                        } else {
+                            model.notice = ClipRelayPreferences.localized("Relay connected")
+                        }
                     } catch { model.notice = error.localizedDescription }
                 }
             }
-            Button("Remove relay credential",role:.destructive){
+            Button("移除中枢凭证", role: .destructive) {
                 model.confirmOnPhone(ClipRelayPreferences.localized("Remove relay credential?"),
                                      button: "Remove relay credential", destructive: true) {
                     model.operation { try Cloud.removeCredential(); enabled = false; credential = "" }
                 }
             }
+        } header: { Text("在线中心网关") } footer: {
+            Text("局域网不可达时由中枢加密存储与转发，内容端到端加密。")
         }
     }
 

@@ -7,12 +7,12 @@ enum RelayFailure: LocalizedError {
     case invalid, tooLarge, unauthorized, unavailable, storage, unsupportedFile
     var errorDescription: String? {
         switch self {
-        case .invalid: "Invalid ClipRelay data"
-        case .unsupportedFile: "Choose a regular file instead of a folder or symbolic link"
-        case .tooLarge: "The item exceeds 10 MB"
-        case .unauthorized: "Device not paired or credential rejected"
-        case .unavailable: "Device or relay unavailable"
-        case .storage: "Could not securely store this item"
+        case .invalid: ClipRelayPreferences.localized("Invalid ClipRelay data")
+        case .unsupportedFile: ClipRelayPreferences.localized("Choose a regular file instead of a folder or symbolic link")
+        case .tooLarge: ClipRelayPreferences.localized("The item exceeds 10 MB")
+        case .unauthorized: ClipRelayPreferences.localized("Device not paired or credential rejected")
+        case .unavailable: ClipRelayPreferences.localized("Device or relay unavailable")
+        case .storage: ClipRelayPreferences.localized("Could not securely store this item")
         }
     }
 }

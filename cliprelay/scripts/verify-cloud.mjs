@@ -36,7 +36,16 @@ async function verifyRelay(base, token) {
     assert.equal((await request(object, 'DELETE', owner)).status, 204);
   }
   assert.deepEqual((await (await request(endpoint, 'GET', owner)).json()).ids, []);
-  console.log('PASS Worker authentication, reader isolation, immutable retry, conflict, cleanup');
+  const gw = await request(new URL('/v1/gateway', base).href, 'GET', auth);
+  assert.equal(gw.status, 200);
+  const gwJson = await gw.json();
+  assert.equal(gwJson.mode, 'hub-gateway');
+  assert.equal(gwJson.forwarding, true);
+  const storeObj = new URL('/v1/store/' + box + '/' + randomUUID(), base).href;
+  assert.equal((await request(storeObj, 'PUT', auth, bytes)).status, 204);
+  assert.equal((await request(storeObj, 'GET', owner)).status, 200);
+  assert.equal((await request(storeObj, 'DELETE', owner)).status, 204);
+  console.log('PASS Worker authentication, reader isolation, immutable retry, conflict, cleanup, gateway storage');
 }
 
 async function verifyLocal() {

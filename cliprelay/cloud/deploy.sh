@@ -23,4 +23,7 @@ rules=$("$w" r2 bucket lifecycle list "$bucket")
 if ! awk '/^name:/ {print $2}' <<<"$rules" | grep -Fx 'expire-queue' >/dev/null; then
   "$w" r2 bucket lifecycle add "$bucket" expire-queue v1/ --expire-days 7 --force
 fi
+if ! awk '/^name:/ {print $2}' <<<"$rules" | grep -Fx 'expire-store' >/dev/null; then
+  "$w" r2 bucket lifecycle add "$bucket" expire-store store/ --expire-days 30 --force
+fi
 "$w" deploy --secrets-file "$secrets"

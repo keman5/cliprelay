@@ -600,6 +600,16 @@ enum QA {
         settings.set("http://invalid.example", forKey: Cloud.addressKey)
         guard try Cloud.configured(in: settings) == nil else { throw RelayFailure.invalid }
 
+        let encoded = try Cloud.HubConfiguration(address: Cloud.defaultAddress, token: "qa-hub-token-123").encoded()
+        let parsed = try Cloud.HubConfiguration.parse(encoded)
+        guard parsed.address == Cloud.defaultAddress, parsed.token == "qa-hub-token-123" else {
+            throw RelayFailure.invalid
+        }
+        do {
+            _ = try Cloud.HubConfiguration.parse("invalid-config")
+            throw RelayFailure.invalid
+        } catch RelayFailure.invalid {}
+
         do {
             try Cloud.saveCredential("qa-token", at: "http://invalid.example")
         } catch RelayFailure.invalid {

@@ -498,16 +498,16 @@ struct MacSettingsPanel: View {
             Divider()
             toggle("局域网发现", "通过 Bonjour 发现同一 Wi-Fi 下的设备", $discover)
             Divider()
-            toggle("云端中继（测试）", "局域网不可达时转发加密内容", $relay)
+            toggle("在线中心网关", "局域网不可达时由中枢加密存储与转发", $relay)
             Divider()
-            row("中继地址", "HTTPS") {
+            row("网关地址", "HTTPS") {
                 TextField("HTTPS address", text: $address).modifier(SettingsInputFocus()).frame(maxWidth: 235)
                 Button(testing ? "测试中…" : "测试连接") { Task { await testRelay() } }
                     .disabled(testing)
                     .macFeedbackTarget("settings.testRelay")
             }
             Divider()
-            row("中继凭证", "凭证保存在钥匙串") {
+            row("中枢凭证", "凭证保存在钥匙串") {
                 SecureField("Relay credential", text: $credential).modifier(SettingsInputFocus()).frame(maxWidth: 165)
                 Button("保存") {
                     model.macOperation(at: "settings.saveRelay", success: ClipRelayPreferences.localized("Saved")) {
@@ -519,6 +519,24 @@ struct MacSettingsPanel: View {
                 Button("移除", role: .destructive) { confirmRemove = true }
                     .foregroundStyle(.red)
                     .macFeedbackTarget("settings.removeRelay")
+            }
+            Divider()
+            row("中枢配置", "在多台设备间快速同步网关地址与凭证") {
+                Button("复制配置") {
+                    model.macOperation(at: "settings.copyHub", success: ClipRelayPreferences.localized("已复制中枢配置")) {
+                        let code = try Cloud.exportHubConfiguration(at: address)
+                        try systemCopy(.text(code))
+                    }
+                }.macFeedbackTarget("settings.copyHub")
+                Button("从剪贴板导入") {
+                    model.macOperation(at: "settings.importHub", success: ClipRelayPreferences.localized("已导入中枢配置")) {
+                        guard let raw = NSPasteboard.general.string(forType: .string) else { throw RelayFailure.invalid }
+                        let importedAddress = try Cloud.importHubConfiguration(raw)
+                        address = importedAddress
+                        relay = true
+                        credential = ""
+                    }
+                }.macFeedbackTarget("settings.importHub")
             }
             Divider()
             toggle("断线自动同步", "连接恢复后重试待同步内容", $flush)
@@ -553,7 +571,7 @@ struct MacSettingsPanel: View {
                         .toggleStyle(.switch).labelsHidden()
                         .macFeedbackTarget("settings.biometrics")
                 }
-                Text("设备间使用 HPKE 加密。开启测试中继时，中继仅转发加密数据。")
+                Text("设备间使用 HPKE 加密。开启在线中心网关时，网关仅存储与转发加密数据。")
                     .font(.callout).foregroundStyle(.secondary).padding(.top, 12)
             }.panelCard()
             MacSettingsCard(title: "History") {
@@ -716,10 +734,15 @@ struct MacSettingsPanel: View {
             guard let identity = model.transfer?.me else { throw RelayFailure.storage }
             let cloud = try Cloud.saved(at: address)
             let start = ContinuousClock.now
-            _ = try await cloud.list(identity, nil)
+            let status = try await cloud.gatewayStatus()
+            if status == nil { _ = try await cloud.list(identity, nil) }
             let elapsed = start.duration(to: .now).components
             let milliseconds = elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000
-            model.showMacFeedback(String(localized: "中继连接正常 · \(milliseconds) 毫秒"), at: "settings.testRelay")
+            if let status {
+                model.showMacFeedback(String(localized: "网关连接正常 · 保留 \(status.retentionDays) 天 · \(milliseconds) 毫秒"), at: "settings.testRelay")
+            } else {
+                model.showMacFeedback(String(localized: "中继连接正常 · \(milliseconds) 毫秒"), at: "settings.testRelay")
+            }
         } catch { model.showMacFeedback(error.localizedDescription, at: "settings.testRelay") }
     }
 
@@ -772,7 +795,7 @@ struct MacAboutPanel: View {
                 }.padding(.bottom, 6)
                 HStack(alignment: .top, spacing: 12) {
                     aboutCard("它做什么", "让自己的设备共用剪贴板历史。支持文本、链接、代码、图片、文档、PDF 与压缩包。")
-                    aboutCard("隐私", "设备之间使用 HPKE 加密。开启测试中继时，服务器只转发加密数据。")
+                    aboutCard("隐私", "设备之间使用 HPKE 加密。开启在线中心网关时，服务器只存储与转发加密数据。")
                 }
                 VStack(spacing: 8) {
                     LabeledContent("版本", value: "\(version) (\(build))")

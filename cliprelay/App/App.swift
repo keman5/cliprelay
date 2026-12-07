@@ -39,6 +39,7 @@ import Network
     @Published private(set) var phoneRevision = 0
     private let phoneClipboard = PhoneClipboard()
     private var phoneWiFi: NWPathMonitor?
+    private var phoneHubSyncTask: Task<Void, Never>?
     #endif
     private var exchange: Exchange?
     var transfer: Exchange? {
@@ -343,6 +344,25 @@ import Network
         guard !peers.isEmpty else { return }
         transfer?.announceForeground()
         retryPhoneSync()
+        startPhoneHubSyncPolling()
+    }
+
+    func phoneDidEnterBackground() {
+        phoneHubSyncTask?.cancel()
+        phoneHubSyncTask = nil
+    }
+
+    private func startPhoneHubSyncPolling() {
+        guard phoneHubSyncTask == nil else { return }
+        phoneHubSyncTask = Task { @MainActor [weak self] in
+            defer { self?.phoneHubSyncTask = nil }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                guard let self, UIApplication.shared.applicationState == .active else { return }
+                guard !self.peers.isEmpty, (try? Cloud.configured()) != nil else { continue }
+                self.retryPhoneSync()
+            }
+        }
     }
 
     private func retryPhoneSync() {
@@ -549,7 +569,8 @@ import Network
 
     private func syncIfDue() {
         let canSync = macPauseUntil == nil && !peers.isEmpty
-        if syncSchedule.desktopSyncIsDue(at: .now, canSync: canSync, retriesEnabled: retriesMacSync) {
+        let hubEnabled = clipboardSettings.bool(forKey: Cloud.enabledKey)
+        if syncSchedule.desktopSyncIsDue(at: .now, canSync: canSync, retriesEnabled: retriesMacSync || hubEnabled) {
             startQuietSync()
         }
     }

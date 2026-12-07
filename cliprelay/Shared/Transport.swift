@@ -653,6 +653,9 @@ final class Exchange {
             guard let route = try await deliverQueuedWire(wire, id: id, to: peer, at: address, cloud: cloud,
                                                           acknowledgement: "ack") else { break }
             try library.deliveries.delivered(id, peer: peer, state: route.state)
+            if let cloud, address == nil {
+                try? await cloud.storePut(wire, peer.box, id)
+            }
             routes.append(route)
             emit(.sent(route))
         }
@@ -730,6 +733,58 @@ final class Exchange {
                 try await cloud.remove(me,id);count+=1
             }
             cursor=page.cursor
+        } while cursor != nil
+        count += try await pullStore(cloud)
+        return count
+    }
+
+    private var seenStoreKey: String { "cliprelay.hub.store.seen." + me.peer.id }
+
+    private func loadSeenStoreIDs() -> [String] {
+        UserDefaults.standard.stringArray(forKey: seenStoreKey) ?? []
+    }
+
+    private func recordSeenStoreID(_ id: String, seen: inout [String], seenSet: inout Set<String>) {
+        guard seenSet.insert(id).inserted else { return }
+        seen.append(id)
+        if seen.count > 1_000 {
+            let removed = seen.removeFirst()
+            seenSet.remove(removed)
+        }
+        UserDefaults.standard.set(seen, forKey: seenStoreKey)
+    }
+
+    func pullStore(_ cloud: Cloud) async throws -> Int {
+        var count = 0
+        var cursor: String?
+        let peers = try library.devices.peers()
+        let existing = (try? library.existingHistoryIDs()) ?? []
+        var seen = loadSeenStoreIDs()
+        var seenSet = Set(seen)
+        repeat {
+            guard transferAllowed() else { return count }
+            let page = try await cloud.storeList(me, cursor)
+            for id in page.ids {
+                guard transferAllowed() else { return count }
+                guard let uuid = UUID(uuidString: id) else { continue }
+                let normalized = uuid.uuidString
+                if existing.contains(normalized) || seenSet.contains(normalized) { continue }
+                guard let wire = try await cloud.storeRead(me, id) else { continue }
+                guard let envelope = try? Codec.read(Envelope.self, wire) else { continue }
+                do {
+                    if try receiveTerminalReceipt(envelope, peers: peers, expectedID: uuid) != nil {
+                        recordSeenStoreID(normalized, seen: &seen, seenSet: &seenSet)
+                        continue
+                    }
+                } catch RelayFailure.invalid { continue }
+                guard let (data, peer) = try? envelope.open(me, peers: peers),
+                      let clip = try? Codec.read(Clip.self, data), uuid == clip.id,
+                      (try? clip.validate()) != nil else { continue }
+                try saveRelayed(clip, wire: wire, from: peer, route: .cloud)
+                recordSeenStoreID(normalized, seen: &seen, seenSet: &seenSet)
+                count += 1
+            }
+            cursor = page.cursor
         } while cursor != nil
         return count
     }
